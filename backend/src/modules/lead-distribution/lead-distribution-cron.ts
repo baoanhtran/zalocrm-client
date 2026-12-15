@@ -6,7 +6,7 @@
  * Chỉ có lịch + log. Mọi việc thật nằm ở runner.ts để endpoint run-now dùng chung
  * đúng một đường đi.
  */
-import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { logger } from '../../shared/utils/logger.js';
 import { runAllOrgs } from './runner.js';
 
@@ -17,7 +17,7 @@ export function startLeadDistributionCron(): void {
   // TZ=Asia/Ho_Chi_Minh (docker/Dockerfile:33 + docker-compose.yml:63), nhưng nếu ai
   // đó gỡ ra hoặc chạy ngoài Docker thì cùng một biểu thức cron sẽ nhảy sang giờ khác
   // mà không báo gì. Ghi rõ ở đây thì đúng trong mọi trường hợp.
-  cron.schedule('0 7 * * *', async () => {
+  scheduleTracked('lead-distribution', '0 7 * * *', async () => {
     logger.info('[lead-distribution] bắt đầu chia lead ngày...');
     try {
       const summaries = await runAllOrgs();

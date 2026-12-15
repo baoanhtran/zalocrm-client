@@ -55,6 +55,7 @@ export const CRON_DEFS: CronDef[] = [
   { key: 'scoring-stuck', label: 'Phát hiện khách đình trệ', everyMs: DAY },
   { key: 'scoring-autotag', label: 'Gắn nhãn tự động theo điểm', everyMs: DAY },
   { key: 'media-trash-gc', label: 'Dọn thùng rác media', everyMs: DAY },
+  { key: 'lead-distribution', label: 'Chia lead tự động', everyMs: DAY },
 ];
 
 const REDIS_KEY = 'cron:heartbeat';

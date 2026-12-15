@@ -11,7 +11,7 @@ import { requireGrant } from '../rbac/rbac-middleware.js';
 import { zaloOps } from '../../shared/zalo-operations.js';
 import { resolveAccount, checkAccess, handleError, getAccessibleZaloAccountIds } from './zalo-route-helpers.js';
 import { getZaloScope } from './zalo-scope.js';
-import { markFriendRequestSent } from './friend-event-handler.js';
+import { sendFriendRequestTracked } from './friend-request-service.js';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { normalizePhone } from '../../shared/utils/phone.js';
 import { FRIEND_INCLUDE_WITH_CONTACT, toFriendDto } from '../../shared/friend-serializer.js';
@@ -441,8 +441,8 @@ export async function friendRoutes(app: FastifyInstance) {
     if (!await checkAccess(request, reply, accountId, 'chat')) return;
     try {
       await resolveAccount(accountId, user.orgId);
-      const data = await zaloOps.sendFriendRequest(accountId, message, userId);
-      await markFriendRequestSent(accountId, userId);
+      // Gửi + ghi sổ friendship_attempts để báo cáo tính được tỉ lệ chấp nhận.
+      const data = await sendFriendRequestTracked(accountId, message, userId);
       return reply.status(201).send({ data });
     } catch (err) {
       return handleError(reply, err, 'friend-op');

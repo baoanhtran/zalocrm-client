@@ -77,7 +77,7 @@ export function deriveRelationshipKind(
   return 'none';
 }
 
-interface ContactRef {
+export interface ContactRef {
   id: string;
   orgId: string;
 }
@@ -320,12 +320,12 @@ export async function markFriendRequestSent(
   accountId: string,
   uid: string,
   contactIdOverride?: string,
-): Promise<void> {
+): Promise<ContactRef | null> {
   const account = await prisma.zaloAccount.findUnique({
     where: { id: accountId },
     select: { orgId: true },
   });
-  if (!account) return;
+  if (!account) return null;
 
   let contact: ContactRef | null;
   if (contactIdOverride) {
@@ -333,7 +333,7 @@ export async function markFriendRequestSent(
   } else {
     contact = await resolveContact(accountId, uid, account.orgId);
   }
-  if (!contact) return;
+  if (!contact) return null;
 
   await applyFriendTransition({
     orgId: contact.orgId,
@@ -342,6 +342,7 @@ export async function markFriendRequestSent(
     zaloUidInNick: uid,
     newFriendshipStatus: 'pending_sent',
   });
+  return contact;
 }
 
 /**

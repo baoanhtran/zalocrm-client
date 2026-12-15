@@ -126,7 +126,7 @@
             {{ recomputing ? 'Đang tính lại…' : 'Tính lại toàn bộ điểm khách' }}
           </button>
           <button class="btn-danger" :disabled="resetting" @click="resetDefaults">
-            {{ resetting ? 'Đang khôi phục…' : 'Khôi phục bộ mặc định nhà thuốc' }}
+            {{ resetting ? 'Đang khôi phục…' : 'Khôi phục bộ mặc định' }}
           </button>
         </div>
         <p class="hint" style="margin:8px 0 0">"Lưu cấu hình" áp cho trọng số, giảm điểm, tương tác &amp; tuỳ chọn. Quy tắc bên dưới lưu riêng từng dòng.</p>
@@ -463,7 +463,7 @@ async function recomputeScores() {
 }
 
 async function resetDefaults() {
-  if (!window.confirm('Khôi phục bộ mặc định nhà thuốc?\n\nToàn bộ quy tắc cộng/trừ điểm sẽ được thay bằng bộ mặc định; trọng số, giảm điểm và cấu hình tương tác về mặc định. Quy tắc bạn tự thêm sẽ mất.')) return;
+  if (!window.confirm('Khôi phục bộ quy tắc mặc định (du học/XKLĐ)?\n\nToàn bộ quy tắc cộng/trừ điểm sẽ được thay bằng bộ mặc định; trọng số, giảm điểm và cấu hình tương tác về mặc định. Quy tắc bạn tự thêm sẽ mất.')) return;
   resetting.value = true;
   try {
     const res = await scoring.resetDefaults();

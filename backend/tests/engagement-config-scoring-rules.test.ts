@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Nguyễn Tiến Lộc
 /**
  * Bộ quy tắc sửa được (2026-11-13): cấu hình Engagement (điểm ngày + ngưỡng nhãn) và kiểm dữ
- * liệu quy tắc cộng/trừ điểm. Cùng bộ quy tắc mặc định nhà thuốc.
+ * liệu quy tắc cộng/trừ điểm. Cùng bộ quy tắc mặc định du học/XKLĐ (2026-12-15).
  */
 import { describe, it, expect } from 'vitest';
 import {
@@ -55,22 +55,23 @@ describe('engagement-config', () => {
 
   it('classifyPattern theo ngưỡng cấu hình (ngày VN)', () => {
     const now = new Date('2026-11-13T03:00:00.000Z'); // 10h sáng 13/11 VN
-    // 20 ngày liền điểm 20 → TB 28 ngày ≈ 14.3 → mặc định "Lạnh" (dưới 15).
+    // 20 ngày liền điểm 2 → TB 28 ngày ≈ 1.4 → mặc định "Lạnh" (dưới 3).
     const rows = Array.from({ length: 20 }, (_, i) => ({
       date: new Date(Date.UTC(2026, 10, 13 - i)),
-      dailyIntensity: 20,
+      dailyIntensity: 2,
     }));
     expect(classifyPattern(rows, now).pattern).toBe('cold');
-    // Hạ ngưỡng "Lạnh" xuống 10 → không còn Lạnh.
-    const th = { ...DEFAULT_ENGAGEMENT_CONFIG.thresholds, coldAvgBelow: 10 };
+    // Hạ ngưỡng "Lạnh" xuống 1 → không còn Lạnh.
+    const th = { ...DEFAULT_ENGAGEMENT_CONFIG.thresholds, coldAvgBelow: 1 };
     expect(classifyPattern(rows, now, th).pattern).not.toBe('cold');
   });
 
   it('khách mới nhắn dồn dập cả tuần → "Nóng", không bị TB 28 ngày kéo thành "Lạnh"', () => {
     const now = new Date('2026-11-13T03:00:00.000Z');
-    const week = Array.from({ length: 7 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 13 - i)), dailyIntensity: 46 }));
+    // Tuần này mỗi ngày 10 điểm (nhịp chat thật của BMA), trước đó im → TB 28 ngày 2,5 dưới ngưỡng Lạnh.
+    const week = Array.from({ length: 7 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 13 - i)), dailyIntensity: 10 }));
     const r = classifyPattern(week, now);
-    expect(r.score).toBeLessThan(DEFAULT_ENGAGEMENT_CONFIG.thresholds.coldAvgBelow); // TB 28 ngày ≈ 11,5
+    expect((7 * 10) / 28).toBeLessThan(DEFAULT_ENGAGEMENT_CONFIG.thresholds.coldAvgBelow); // TB 28 ngày thật 2,5 (score làm tròn)
     expect(r.pattern).toBe('hot');
   });
 
@@ -80,6 +81,20 @@ describe('engagement-config', () => {
     expect(classifyPattern(champ, now).pattern).toBe('champion');
     const dropping = Array.from({ length: 14 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 13 - i)), dailyIntensity: i < 7 ? 20 : 60 }));
     expect(classifyPattern(dropping, now).pattern).toBe('cooling');
+  });
+});
+
+describe('ngưỡng nóng/nguội mặc định theo nhịp chat BMA', () => {
+  it('Lạnh <3 · Bền ≥25 · Nóng: xu hướng ≥+20% và TB tuần ≥10 · còn lại giữ như cũ', () => {
+    expect(DEFAULT_ENGAGEMENT_CONFIG.thresholds).toEqual({
+      noiseMinActiveDays: 3,
+      noiseMinTotal: 30,
+      coldAvgBelow: 3,
+      coolingTrendAtMost: -30,
+      championAvgAtLeast: 25,
+      hotTrendAtLeast: 20,
+      hotWeekAvgAtLeast: 10,
+    });
   });
 });
 
@@ -119,11 +134,36 @@ describe('rule-validation', () => {
     expect(makeKeywordRuleKey('Hỏi giao hàng / ship', new Set())).toBe('kw_hoi_giao_hang_ship');
     expect(makeKeywordRuleKey('Hỏi giá', new Set(['kw_hoi_gia']))).toBe('kw_hoi_gia_2');
     expect(makeKeywordRuleKey('!!!', new Set())).toBe('kw_quy_tac');
-    expect(makeKeywordRuleKey('Đơn thuốc', new Set())).toBe('kw_don_thuoc');
+    expect(makeKeywordRuleKey('Đăng ký', new Set())).toBe('kw_dang_ky');
   });
 });
 
-describe('bộ quy tắc mặc định nhà thuốc', () => {
+describe('bộ quy tắc mặc định du học/XKLĐ', () => {
+  it('đủ 12 quy tắc từ khoá đã duyệt, điểm đúng bảng', () => {
+    const byKey = new Map(DEFAULT_SIGNAL_RULES.map((r) => [r.signalKey, r]));
+    const expected: Record<string, number> = {
+      kw_chi_phi: 15, kw_dieu_kien: 10, kw_truong_nganh: 8, kw_hoc_tieng: 8, kw_visa_bay: 12,
+      kw_viec_luong: 10, kw_hoc_bong_vay: 10, kw_hen_gap: 20, kw_phu_huynh: 12, kw_dang_ky: 25,
+      kw_tu_choi: -10, kw_ben_khac: -10,
+    };
+    for (const [k, delta] of Object.entries(expected)) {
+      const rule = byKey.get(k);
+      expect(rule, k).toBeDefined();
+      expect(rule!.ruleType).toBe('keyword');
+      expect(rule!.dimension).toBe('intent');
+      expect(rule!.delta).toBe(delta);
+      expect(rule!.capPerDay).toBe(Math.abs(delta));
+    }
+    expect(DEFAULT_SIGNAL_RULES.filter((r) => r.ruleType === 'keyword')).toHaveLength(12);
+    expect(byKey.get('kw_dang_ky')!.keywords).toContain('đặt cọc');
+    expect(byKey.get('kw_hoc_tieng')!.keywords).toContain('jlpt');
+  });
+
+  it('không còn chữ bất động sản trong nhãn và từ khoá', () => {
+    const text = JSON.stringify(DEFAULT_SIGNAL_RULES).toLowerCase();
+    expect(text).not.toMatch(/sổ đỏ|sổ hồng|bàn giao|mặt tiền|dự án/);
+  });
+
   it('chỉ gồm quy tắc chạy được: từ khoá hoặc hành động có code kích', () => {
     for (const r of DEFAULT_SIGNAL_RULES) {
       expect(['keyword', 'action']).toContain(r.ruleType);

@@ -73,11 +73,13 @@ export const DEFAULT_ENGAGEMENT_CONFIG: EngagementConfig = {
   thresholds: {
     noiseMinActiveDays: 3,
     noiseMinTotal: 30,
-    coldAvgBelow: 15,
+    // 2026-12-15: hiệu chỉnh theo nhịp chat thật của BMA (mô phỏng trên 482 khách có tương tác
+    // 28 ngày: ngưỡng cũ 15/75/40 ra Nóng 2 · Bền 0 · Lạnh 281; ngưỡng này ra Nóng 38 · Bền 6 · Lạnh 146).
+    coldAvgBelow: 3,
     coolingTrendAtMost: -30,
-    championAvgAtLeast: 75,
+    championAvgAtLeast: 25,
     hotTrendAtLeast: 20,
-    hotWeekAvgAtLeast: 40,
+    hotWeekAvgAtLeast: 10,
   },
 };
 

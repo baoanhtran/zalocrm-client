@@ -200,7 +200,7 @@ export async function seedAllOrgs(): Promise<SeedResult[]> {
 }
 
 /**
- * Khôi phục bộ mặc định NHÀ THUỐC cho một tổ chức (nút "Khôi phục bộ mặc định nhà thuốc"):
+ * Khôi phục bộ quy tắc mặc định (du học/XKLĐ) cho một tổ chức (nút "Khôi phục bộ mặc định"):
  * thay TOÀN BỘ quy tắc cộng/trừ điểm, đặt trọng số + giảm điểm khi im lặng + cấu hình tương tác
  * về mặc định. Giữ nguyên ba cờ điều khiển. Không đụng điểm đã chấm (bấm "Tính lại" nếu cần).
  */
@@ -238,6 +238,6 @@ export async function resetScoringToDefaults(orgId: string): Promise<{ rulesCrea
     });
   });
   invalidateCache(orgId);
-  logger.info({ orgId, rules: rows.length }, 'Scoring reset to pharmacy defaults');
+  logger.info({ orgId, rules: rows.length }, 'Scoring reset to default rules');
   return { rulesCreated: rows.length };
 }

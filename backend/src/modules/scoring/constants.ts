@@ -4,7 +4,7 @@
  * scoring/constants.ts — Default seed data cho Phase 6 Lead Scoring Engine.
  *
  * Match với CEO review design 2026-05-15:
- *   Weights:   E 50% · I 50% · F 0% · V 0% (nhà thuốc 2026-11-13)
+ *   Weights:   E 50% · I 50% · F 0% · V 0% (2026-11-13)
  *   Decay:     -1/-3/-5/-8 per ngày (3-7/7-14/14-30/30-60)
  *   Stages:    8 stages BĐS pipeline (Mới → Tiếp cận → ... → Chốt)
  *   Bottleneck: Stage 1-2-3 (Mới/Tiếp cận/Hẹn gặp)
@@ -23,11 +23,15 @@ import type {
 // SIGNAL RULES — 30+ rules tăng/hạ điểm theo dimension
 // ═══════════════════════════════════════════════════════════════════════════
 
-// 2026-11-13 — BỘ QUY TẮC NHÀ THUỐC (user duyệt), thay bộ bất động sản cũ. Chỉ gồm quy tắc có
+// 2026-12-15 — BỘ QUY TẮC DU HỌC / XKLĐ (user duyệt), thay bộ bất động sản cũ. Chỉ gồm quy tắc có
 // cơ chế phát hiện CHẠY ĐƯỢC: kiểu 'action' do code kích (LIVE_ACTION_SIGNAL_KEYS) + kiểu
 // 'keyword' (khớp "có chứa cụm từ", không phân biệt hoa thường; có dấu ≠ không dấu nên kèm cả
 // hai dạng). capPerDay tính bằng ĐIỂM trong 24 giờ (score-engine.filterByDayCaps).
-// Bộ cũ có cả quy tắc 'profile' / 'velocity' / hành động không ai kích (đặt cọc, ký HĐ…) — đã bỏ.
+// Bộ cũ có cả quy tắc 'profile' / 'velocity' / hành động không ai kích — đã bỏ.
+const kw = (signalKey: string, label: string, delta: number, keywords: string[]): SignalRuleSeed => ({
+  signalKey, dimension: 'intent', ruleType: 'keyword', delta, capPerDay: Math.abs(delta), label, keywords,
+});
+
 export const DEFAULT_SIGNAL_RULES: SignalRuleSeed[] = [
   // ── Tự động — Tương tác ─────────────────────────────────────────────────
   { signalKey: 'inbound_message', dimension: 'engagement', ruleType: 'action', delta: 3, capPerDay: 15, label: 'Khách gửi tin nhắn' },
@@ -36,63 +40,39 @@ export const DEFAULT_SIGNAL_RULES: SignalRuleSeed[] = [
   { signalKey: 'voice_or_call', dimension: 'engagement', ruleType: 'action', delta: 8, label: 'Khách gửi tin thoại / gọi điện' },
   { signalKey: 'kh_initiates_after_silent', dimension: 'engagement', ruleType: 'action', delta: 15, label: 'Khách chủ động nhắn lại sau 7 ngày im lặng' },
   { signalKey: 'short_reply', dimension: 'engagement', ruleType: 'action', delta: -2, capPerDay: 6, label: 'Khách trả lời cụt (1–3 ký tự)' },
-  { signalKey: 'slow_response_self', dimension: 'engagement', ruleType: 'action', delta: -5, label: 'Nhà thuốc trả lời chậm (quá 24 giờ)' },
+  { signalKey: 'slow_response_self', dimension: 'engagement', ruleType: 'action', delta: -5, label: 'Tư vấn viên trả lời chậm (quá 24 giờ)' },
 
-  // ── Tự động — Ý định mua ────────────────────────────────────────────────
+  // ── Tự động — Ý định ────────────────────────────────────────────────────
   { signalKey: 'appointment_book', dimension: 'intent', ruleType: 'action', delta: 20, label: 'Khách đặt lịch hẹn' },
   { signalKey: 'appointment_complete', dimension: 'intent', ruleType: 'action', delta: 30, label: 'Lịch hẹn hoàn thành' },
 
-  // ── Từ khoá — Ý định mua (cộng) ─────────────────────────────────────────
-  {
-    signalKey: 'kw_hoi_gia', dimension: 'intent', ruleType: 'keyword', delta: 15, capPerDay: 15, label: 'Hỏi giá',
-    keywords: ['giá bao nhiêu', 'bao nhiêu tiền', 'bao tiền', 'giá sao', 'giá thế nào', 'báo giá', 'gia bao nhieu', 'bao nhieu tien'],
-  },
-  {
-    signalKey: 'kw_con_hang', dimension: 'intent', ruleType: 'keyword', delta: 10, capPerDay: 10, label: 'Hỏi còn hàng / có bán',
-    keywords: ['còn hàng', 'còn không', 'có bán', 'có sẵn', 'có loại', 'có thuốc', 'con hang', 'co ban'],
-  },
-  {
-    signalKey: 'kw_cach_dung', dimension: 'intent', ruleType: 'keyword', delta: 8, capPerDay: 8, label: 'Hỏi cách dùng / liều dùng',
-    keywords: ['cách dùng', 'cách uống', 'uống thế nào', 'uống như nào', 'liều', 'ngày uống mấy', 'trước hay sau ăn', 'tác dụng phụ', 'có dùng được', 'cach dung'],
-  },
-  {
-    signalKey: 'kw_tu_van', dimension: 'intent', ruleType: 'keyword', delta: 8, capPerDay: 8, label: 'Hỏi tư vấn / kể triệu chứng',
-    keywords: ['tư vấn', 'nên uống gì', 'uống thuốc gì', 'dùng thuốc gì', 'bị ho', 'bị sốt', 'bị đau', 'bị ngứa', 'mất ngủ', 'tu van'],
-  },
-  {
-    signalKey: 'kw_don_thuoc', dimension: 'intent', ruleType: 'keyword', delta: 15, capPerDay: 15, label: 'Gửi / hỏi theo đơn thuốc',
-    keywords: ['đơn thuốc', 'toa thuốc', 'kê đơn', 'theo đơn', 'đơn bác sĩ', 'don thuoc'],
-  },
-  {
-    signalKey: 'kw_khuyen_mai', dimension: 'intent', ruleType: 'keyword', delta: 8, capPerDay: 8, label: 'Hỏi khuyến mãi',
-    keywords: ['khuyến mãi', 'giảm giá', 'ưu đãi', 'chiết khấu', 'tặng kèm', 'combo', 'voucher', 'khuyen mai'],
-  },
-  {
-    signalKey: 'kw_giao_hang', dimension: 'intent', ruleType: 'keyword', delta: 12, capPerDay: 12, label: 'Hỏi giao hàng',
-    keywords: ['ship', 'giao hàng', 'giao tận', 'gửi về', 'phí ship', 'bao lâu thì nhận', 'freeship', 'giao hang'],
-  },
-  {
-    signalKey: 'kw_thanh_toan', dimension: 'intent', ruleType: 'keyword', delta: 18, capPerDay: 18, label: 'Hỏi thanh toán',
-    keywords: ['chuyển khoản', 'số tài khoản', 'stk', 'thanh toán', 'ship cod', 'trả tiền', 'quẹt thẻ', 'chuyen khoan'],
-  },
-  {
-    signalKey: 'kw_dat_mua', dimension: 'intent', ruleType: 'keyword', delta: 25, capPerDay: 25, label: 'Muốn mua / chốt đơn',
-    keywords: ['đặt hàng', 'lên đơn', 'chốt đơn', 'lấy cho', 'muốn mua', 'mua cho', 'mua thuốc', 'order', 'dat hang'],
-  },
-  {
-    signalKey: 'kw_dia_chi', dimension: 'intent', ruleType: 'keyword', delta: 6, capPerDay: 6, label: 'Hỏi địa chỉ / giờ mở cửa',
-    keywords: ['địa chỉ', 'ở đâu', 'mấy giờ mở', 'mở cửa', 'đóng cửa', 'chỉ đường', 'dia chi'],
-  },
+  // ── Từ khoá — Ý định (cộng) ─────────────────────────────────────────────
+  kw('kw_chi_phi', 'Hỏi chi phí / học phí', 15,
+    ['chi phí', 'học phí', 'hết bao nhiêu', 'bao nhiêu tiền', 'tổng chi phí', 'phí bao nhiêu', 'chi phi', 'hoc phi', 'bao nhieu tien']),
+  kw('kw_dieu_kien', 'Hỏi điều kiện / hồ sơ', 10,
+    ['điều kiện', 'cần những gì', 'hồ sơ', 'giấy tờ', 'có đi được không', 'dieu kien', 'ho so']),
+  kw('kw_truong_nganh', 'Hỏi trường / ngành / chương trình', 8,
+    ['trường nào', 'ngành nào', 'ngành gì', 'chương trình', 'truong nao', 'nganh nao']),
+  kw('kw_hoc_tieng', 'Hỏi học tiếng / chứng chỉ', 8,
+    ['học tiếng', 'tiếng nhật', 'tiếng hàn', 'tiếng đức', 'jlpt', 'topik', 'ielts', 'chứng chỉ', 'hoc tieng']),
+  kw('kw_visa_bay', 'Hỏi visa / ngày bay', 12,
+    ['visa', 'bao giờ bay', 'khi nào bay', 'bao lâu thì đi', 'xuất cảnh', 'kỳ nhập học', 'bao gio bay', 'xuat canh']),
+  kw('kw_viec_luong', 'Hỏi việc làm / lương / đơn hàng', 10,
+    ['lương', 'làm thêm', 'việc làm', 'đơn hàng', 'thu nhập', 'tăng ca', 'luong', 'don hang', 'lam them']),
+  kw('kw_hoc_bong_vay', 'Hỏi học bổng / vay vốn / trả góp', 10,
+    ['học bổng', 'vay vốn', 'trả góp', 'hỗ trợ tài chính', 'hoc bong', 'vay von']),
+  kw('kw_hen_gap', 'Hẹn gặp / đến văn phòng', 20,
+    ['hẹn gặp', 'qua văn phòng', 'đến văn phòng', 'lên văn phòng', 'gặp trực tiếp', 'qua nhà', 'lịch tư vấn', 'hen gap', 'van phong']),
+  kw('kw_phu_huynh', 'Có bố mẹ / phụ huynh tham gia', 12,
+    ['bố mẹ', 'ba mẹ', 'bố em', 'mẹ em', 'phụ huynh', 'bo me', 'phu huynh']),
+  kw('kw_dang_ky', 'Muốn đăng ký / làm hồ sơ / đặt cọc', 25,
+    ['đăng ký', 'làm hồ sơ', 'đặt cọc', 'nộp tiền', 'chuyển khoản', 'ký hợp đồng', 'đóng phí', 'dang ky', 'dat coc', 'chuyen khoan']),
 
-  // ── Từ khoá — Ý định mua (trừ) ──────────────────────────────────────────
-  {
-    signalKey: 'kw_che_gia', dimension: 'intent', ruleType: 'keyword', delta: -8, capPerDay: 8, label: 'Chê đắt / so giá nơi khác',
-    keywords: ['đắt quá', 'đắt thế', 'sao đắt', 'chỗ khác rẻ', 'nơi khác rẻ', 'bên kia rẻ', 'dat qua'],
-  },
-  {
-    signalKey: 'kw_tu_choi', dimension: 'intent', ruleType: 'keyword', delta: -10, capPerDay: 10, label: 'Từ chối / để sau',
-    keywords: ['không cần', 'không mua', 'không lấy', 'để sau', 'thôi ạ', 'thôi em', 'khong can'],
-  },
+  // ── Từ khoá — Ý định (trừ) ──────────────────────────────────────────────
+  kw('kw_tu_choi', 'Từ chối / chưa có nhu cầu', -10,
+    ['chưa có nhu cầu', 'không có nhu cầu', 'không đi nữa', 'để sau', 'thôi ạ', 'không cần', 'chua co nhu cau', 'khong can']),
+  kw('kw_ben_khac', 'Chọn trung tâm khác / chê đắt', -10,
+    ['bên khác', 'trung tâm khác', 'đã đăng ký bên', 'đắt quá', 'chỗ khác rẻ', 'ben khac', 'dat qua']),
 ];
 
 /**
@@ -270,7 +250,7 @@ export const DEFAULT_NBA_TEMPLATES: NbaTemplateSeed[] = [
 // ═══════════════════════════════════════════════════════════════════════════
 
 export const DEFAULT_SCORING_CONFIG = {
-  // 2026-11-13 nhà thuốc: Phù hợp / Đà tăng nhiệt chưa có quy tắc tự động nào chạy được → 0,
+  // Phù hợp / Đà tăng nhiệt chưa có quy tắc tự động nào chạy được → 0,
   // nếu không điểm khách cao nhất chỉ đạt 65/100 và nhóm "ưu tiên cao" không bao giờ có ai.
   weightEngagement: 50,
   weightIntent: 50,

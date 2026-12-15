@@ -48,13 +48,13 @@
         <div class="tt-def">
           <strong>Khả năng khách mua (0-100).</strong> Hệ thống ĐỌC nội dung tin nhắn + hành vi để chấm.
         </div>
-        <div class="tt-section">Cách tăng điểm (bộ quy tắc nhà thuốc mặc định):</div>
+        <div class="tt-section">Cách tăng điểm (bộ quy tắc du học/XKLĐ mặc định):</div>
         <ul class="tt-list">
-          <li>Khách muốn mua / chốt đơn, hỏi thanh toán, hỏi giá, gửi đơn thuốc → <strong>cộng nhiều</strong></li>
+          <li>Khách muốn đăng ký / làm hồ sơ / đặt cọc, hẹn gặp ở văn phòng → <strong>cộng nhiều</strong></li>
           <li>Khách đặt lịch hẹn, lịch hẹn hoàn thành → <strong>cộng nhiều</strong></li>
-          <li>Hỏi giao hàng, còn hàng, cách dùng, tư vấn, khuyến mãi, địa chỉ → <strong>cộng</strong></li>
+          <li>Hỏi chi phí, điều kiện / hồ sơ, visa / ngày bay, việc làm / lương, học bổng, trường / ngành, học tiếng; có bố mẹ tham gia → <strong>cộng</strong></li>
           <li>Khách nhắn tin, nhắn tin dài, gọi / gửi thoại, trả lời nhanh → <strong>cộng ít</strong></li>
-          <li>Khách chê đắt, từ chối, trả lời cụt; nhà thuốc trả lời chậm → <strong>trừ</strong></li>
+          <li>Khách từ chối, chọn trung tâm khác / chê đắt, trả lời cụt; tư vấn viên trả lời chậm → <strong>trừ</strong></li>
         </ul>
         <div class="tt-action">Điểm từng quy tắc sửa ở Cài đặt → Chấm điểm khách hàng.</div>
       </template>
@@ -88,7 +88,7 @@
         </div>
         <div class="tt-section">Cách tăng điểm (điểm mặc định, sửa ở Cài đặt → Chấm điểm khách hàng):</div>
         <ul class="tt-list">
-          <li>Xin khách gửi ảnh (đơn thuốc, hộp thuốc…) → KH gửi → <strong>+15</strong> mỗi tin</li>
+          <li>Xin khách gửi ảnh (học bạ, bằng cấp, giấy tờ…) → KH gửi → <strong>+15</strong> mỗi tin</li>
           <li>Khuyến khích KH gọi voice → <strong>+30</strong> mỗi voice</li>
           <li>Gửi content kích thích phản ứng (meme, ảnh sản phẩm đẹp) → KH thả ❤️ → <strong>+30</strong></li>
           <li>Im lặng có chiến lược 1-2 ngày → KH chủ động nhắn trước → <strong>+20/ngày</strong></li>

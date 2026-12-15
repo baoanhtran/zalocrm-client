@@ -75,7 +75,7 @@ const SDK_CATEGORY_LABEL: Record<string, string> = {
 };
 
 /** Gate + phạm vi. Nhân viên thường → 403 (sale không xem báo cáo team). */
-async function reportScope(request: FastifyRequest, reply: FastifyReply): Promise<StaffScope | null> {
+export async function reportScope(request: FastifyRequest, reply: FastifyReply): Promise<StaffScope | null> {
   const scope = await resolveStaffScope(request.user!);
   if (!scope) {
     reply.status(403).send({

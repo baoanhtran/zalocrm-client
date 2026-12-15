@@ -6,6 +6,7 @@
  * Tách khỏi cron để endpoint run-now dùng chung đúng một đường đi: cái admin xem
  * trước bằng dryRun chính là cái cron sẽ làm, không phải hai nhánh code na ná nhau.
  */
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
 import { withTenant } from '../../shared/tenant/tenant-context.js';
@@ -20,7 +21,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * trong planner — hai chỗ, một luật. Đổi một bên mà quên bên kia thì khách đã chốt
  * vẫn lọt vào vòng chia.
  */
-const CLOSED_WHERE = {
+const CLOSED_WHERE: Prisma.ContactWhereInput = {
   OR: [{ statusRef: { isTerminal: true } }, { statusRef: { isWon: true } }, { status: { in: ['converted', 'lost'] } }],
 };
 
@@ -92,6 +93,22 @@ async function loadMembers(orgId: string, config: PlannerConfig): Promise<SaleMe
 }
 
 /**
+ * Điều kiện "lead chờ chia" — dùng chung cho cron và báo cáo Pipeline & Chia lead (2026-12-15),
+ * để số "Lead chờ chia" trên báo cáo đúng y tập lead cron sẽ xét.
+ */
+export function candidateLeadWhere(orgId: string, requirePhone: boolean): Prisma.ContactWhereInput {
+  return {
+    orgId,
+    assignedUserId: null,
+    mergedInto: null,
+    // Lead chỉ có UID mà không có SĐT thì sale mới không liên lạc được.
+    ...(requirePhone ? { phoneNormalized: { not: null } } : {}),
+    // Đã từng được chia rồi thì không chia lại, kể cả sau này bị gỡ chủ bằng tay.
+    leadAssignments: { none: {} },
+  };
+}
+
+/**
  * Lead chưa có chủ, chưa từng vào vòng chia.
  *
  * `flagged` tách hàng chờ làm hai và đây KHÔNG phải chuyện tối ưu, mà là chống đói.
@@ -110,13 +127,7 @@ async function loadCandidateLeads(
   if (take <= 0) return [];
   return prisma.contact.findMany({
     where: {
-      orgId,
-      assignedUserId: null,
-      mergedInto: null,
-      // Lead chỉ có UID mà không có SĐT thì sale mới không liên lạc được.
-      ...(requirePhone ? { phoneNormalized: { not: null } } : {}),
-      // Đã từng được chia rồi thì không chia lại, kể cả sau này bị gỡ chủ bằng tay.
-      leadAssignments: { none: {} },
+      ...candidateLeadWhere(orgId, requirePhone),
       ...(flagged
         ? {
             // Tên quan hệ là tagAssignments, KHÔNG phải contactTags — Prisma chỉ nổ khi

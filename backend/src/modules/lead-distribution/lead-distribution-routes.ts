@@ -101,7 +101,7 @@ export async function leadDistributionRoutes(app: FastifyInstance): Promise<void
         where: {
           orgId,
           contact: {
-            NOT: { OR: [{ statusRef: { isTerminal: true } }, { status: { in: ['converted', 'lost'] } }] },
+            NOT: { OR: [{ statusRef: { isTerminal: true } }, { statusRef: { isWon: true } }, { status: { in: ['converted', 'lost'] } }] },
           },
         },
         _count: { _all: true },

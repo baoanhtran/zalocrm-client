@@ -76,6 +76,29 @@ describe('won-status — trạng thái nào là "Chốt"', () => {
   it('không có trạng thái nào phù hợp → rỗng (Chốt = 0, không bịa)', () => {
     expect(pickWonStatusIds(base.filter((s) => s.id !== 'chot'))).toEqual([]);
   });
+
+  it('có trạng thái tick "Tính là Chốt" → chỉ lấy đúng các trạng thái đó', () => {
+    const s: StatusLite[] = [
+      { id: 'nong', name: 'Nóng', order: 1, isTerminal: false, isDefault: false, isWon: false },
+      { id: 'ky', name: 'Đã Kí Hợp Đồng', order: 3, isTerminal: true, isDefault: false, isWon: true },
+      { id: 'xc', name: 'Đã Xuất Cảnh', order: 4, isTerminal: true, isDefault: false, isWon: true },
+      { id: 'khac', name: 'Đã ĐK Bên Khác', order: 7, isTerminal: true, isDefault: false, isWon: false },
+    ];
+    expect(pickWonStatusIds(s).sort()).toEqual(['ky', 'xc']);
+  });
+
+  it('ô "Tính là Chốt" đè luật theo thứ tự: tick "Tiếp cận" thì chỉ "Tiếp cận" là chốt', () => {
+    const s = base.map((x) => ({ ...x, isWon: x.id === 'tiepcan' }));
+    expect(pickWonStatusIds(s)).toEqual(['tiepcan']);
+  });
+
+  it('trạng thái tự đặt chưa đánh dấu gì (không kết thúc, không mặc định, không tick) → rỗng', () => {
+    const s: StatusLite[] = [
+      { id: 'nong', name: 'Nóng', order: 1, isTerminal: false, isDefault: false, isWon: false },
+      { id: 'ky', name: 'Đã Kí Hợp Đồng', order: 3, isTerminal: false, isDefault: false, isWon: false },
+    ];
+    expect(pickWonStatusIds(s)).toEqual([]);
+  });
 });
 
 describe('viewer-scope — decideStaffScope', () => {

@@ -779,6 +779,9 @@ model Status {
   color      String?
   isTerminal Boolean  @default(false) @map("is_terminal")
   isDefault  Boolean  @default(false) @map("is_default")
+  // "Tính là Chốt" — khách ở trạng thái này đã chốt (thành công). Dashboard/Báo cáo đếm chốt
+  // theo cờ này; không trạng thái nào tick thì dùng luật cũ trong won-status.ts.
+  isWon      Boolean  @default(false) @map("is_won")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 

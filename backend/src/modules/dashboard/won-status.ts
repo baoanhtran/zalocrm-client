@@ -18,9 +18,15 @@ export interface StatusLite {
   order: number;
   isTerminal: boolean;
   isDefault: boolean;
+  /** Ô "Tính là Chốt" (Cài đặt → Trạng thái). Có trạng thái tick thì chỉ đếm đúng các trạng thái đó. */
+  isWon?: boolean;
 }
 
 export function pickWonStatusIds(statuses: StatusLite[]): string[] {
+  // Admin đã tick "Tính là Chốt" → đó là định nghĩa chốt của tổ chức, đè mọi luật suy đoán.
+  // Cần cho org tự đặt trạng thái kiểu phân loại (thứ tự không phải chặng nối tiếp).
+  const ticked = statuses.filter((s) => s.isWon).map((s) => s.id);
+  if (ticked.length > 0) return ticked;
   const def = statuses.find((s) => s.isDefault);
   if (def) {
     const above = statuses.filter((s) => s.isTerminal && s.order > def.order).map((s) => s.id);
@@ -34,7 +40,7 @@ export function pickWonStatusIds(statuses: StatusLite[]): string[] {
 export async function getWonStatusIds(orgId: string): Promise<string[]> {
   const statuses = await prisma.status.findMany({
     where: { orgId },
-    select: { id: true, name: true, order: true, isTerminal: true, isDefault: true },
+    select: { id: true, name: true, order: true, isTerminal: true, isDefault: true, isWon: true },
   });
   return pickWonStatusIds(statuses);
 }

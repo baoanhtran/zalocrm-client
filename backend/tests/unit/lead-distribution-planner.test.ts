@@ -142,10 +142,15 @@ describe('isContactClosed', () => {
     expect(isContactClosed({ legacyStatus: 'converted' })).toBe(true);
     expect(isContactClosed({ legacyStatus: 'LOST' })).toBe(true);
   });
+  it('chốt theo ô "Tính là Chốt" dù trạng thái chưa đánh dấu kết thúc', () => {
+    expect(isContactClosed({ statusIsWon: true })).toBe(true);
+    expect(isContactClosed({ statusIsTerminal: false, statusIsWon: true, legacyStatus: 'new' })).toBe(true);
+  });
   it('chưa chốt', () => {
     expect(isContactClosed({ statusIsTerminal: false, legacyStatus: 'new' })).toBe(false);
     expect(isContactClosed({})).toBe(false);
     expect(isContactClosed({ statusIsTerminal: null, legacyStatus: null })).toBe(false);
+    expect(isContactClosed({ statusIsTerminal: false, statusIsWon: false, legacyStatus: 'new' })).toBe(false);
   });
 });
 

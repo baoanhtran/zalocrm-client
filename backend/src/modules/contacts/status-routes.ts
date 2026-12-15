@@ -15,6 +15,7 @@ interface StatusBody {
   color?: string | null;
   isTerminal?: boolean;
   isDefault?: boolean;
+  isWon?: boolean;
 }
 
 export async function statusRoutes(app: FastifyInstance): Promise<void> {
@@ -44,6 +45,7 @@ export async function statusRoutes(app: FastifyInstance): Promise<void> {
           color: body.color ?? null,
           isTerminal: body.isTerminal ?? false,
           isDefault: body.isDefault ?? false,
+          isWon: body.isWon === true,
         },
       });
       // Nếu set isDefault=true, clear isDefault các status khác
@@ -79,6 +81,7 @@ export async function statusRoutes(app: FastifyInstance): Promise<void> {
           ...(body.color !== undefined ? { color: body.color } : {}),
           ...(body.isTerminal !== undefined ? { isTerminal: body.isTerminal } : {}),
           ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
+          ...(typeof body.isWon === 'boolean' ? { isWon: body.isWon } : {}),
         },
       });
       if (body.isDefault === true) {

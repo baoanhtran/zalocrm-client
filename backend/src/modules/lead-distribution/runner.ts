@@ -21,7 +21,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * vẫn lọt vào vòng chia.
  */
 const CLOSED_WHERE = {
-  OR: [{ statusRef: { isTerminal: true } }, { status: { in: ['converted', 'lost'] } }],
+  OR: [{ statusRef: { isTerminal: true } }, { statusRef: { isWon: true } }, { status: { in: ['converted', 'lost'] } }],
 };
 
 export interface RunSummary {
@@ -150,7 +150,7 @@ async function loadPrimaries(orgId: string, config: PlannerConfig, now: Date): P
       userId: true,
       assignedAt: true,
       escalatedAt: true,
-      contact: { select: { status: true, province: true, statusRef: { select: { isTerminal: true } } } },
+      contact: { select: { status: true, province: true, statusRef: { select: { isTerminal: true, isWon: true } } } },
     },
   });
   if (rows.length === 0) return [];
@@ -183,6 +183,7 @@ async function loadPrimaries(orgId: string, config: PlannerConfig, now: Date): P
     escalatedAt: r.escalatedAt,
     closed: isContactClosed({
       statusIsTerminal: r.contact.statusRef?.isTerminal ?? null,
+      statusIsWon: r.contact.statusRef?.isWon ?? null,
       legacyStatus: r.contact.status,
     }),
     hasRound2: hasRound2.has(r.contactId),

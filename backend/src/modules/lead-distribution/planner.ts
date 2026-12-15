@@ -101,9 +101,11 @@ export interface Plan {
  */
 export function isContactClosed(args: {
   statusIsTerminal?: boolean | null;
+  /** Trạng thái tick "Tính là Chốt" — đã chốt dù admin quên đánh dấu kết thúc. */
+  statusIsWon?: boolean | null;
   legacyStatus?: string | null;
 }): boolean {
-  if (args.statusIsTerminal === true) return true;
+  if (args.statusIsTerminal === true || args.statusIsWon === true) return true;
   const s = (args.legacyStatus || '').toLowerCase();
   return s === 'converted' || s === 'lost';
 }

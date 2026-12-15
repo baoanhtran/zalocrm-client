@@ -35,6 +35,10 @@
           <v-icon v-if="item.isTerminal" color="warning" size="18">mdi-flag-checkered</v-icon>
           <span v-else class="text-grey">—</span>
         </template>
+        <template #item.isWon="{ item }">
+          <v-icon v-if="item.isWon" color="success" size="18">mdi-trophy-outline</v-icon>
+          <span v-else class="text-grey">—</span>
+        </template>
         <template #item.isDefault="{ item }">
           <v-icon v-if="item.isDefault" color="success" size="18">mdi-star</v-icon>
           <span v-else class="text-grey">—</span>
@@ -61,6 +65,7 @@
             <code class="ml-2">{{ form.color }}</code>
           </div>
           <v-checkbox v-model="form.isTerminal" label="Trạng thái kết thúc (terminal — Chốt/Mất/Thất Bại)" density="compact" hide-details />
+          <v-checkbox v-model="form.isWon" label="Tính là Chốt (khách đã ký / thành công)" density="compact" hide-details />
           <v-checkbox v-model="form.isDefault" label="Default cho KH mới" density="compact" hide-details />
           <v-alert v-if="formError" type="error" density="compact" class="mt-3">{{ formError }}</v-alert>
         </v-card-text>
@@ -102,6 +107,7 @@ interface Status {
   color: string | null;
   isTerminal: boolean;
   isDefault: boolean;
+  isWon: boolean;
 }
 
 const statuses = ref<Status[]>([]);
@@ -115,13 +121,14 @@ const formError = ref('');
 const deleteError = ref('');
 const toast = useToast();
 
-const form = ref({ name: '', order: 1, color: '#9CA3AF', isTerminal: false, isDefault: false });
+const form = ref({ name: '', order: 1, color: '#9CA3AF', isTerminal: false, isDefault: false, isWon: false });
 
 const headers = [
   { title: 'Order', key: 'order', sortable: true, width: 80 },
   { title: 'Tên', key: 'name' },
   { title: 'Màu', key: 'color', sortable: false },
   { title: 'Terminal', key: 'isTerminal', sortable: false, width: 100 },
+  { title: 'Chốt', key: 'isWon', sortable: false, width: 80 },
   { title: 'Default', key: 'isDefault', sortable: false, width: 100 },
   { title: 'Hành động', key: 'actions', sortable: false, align: 'end' as const, width: 200 },
 ];
@@ -140,14 +147,14 @@ async function fetchStatuses() {
 
 function openCreate() {
   editing.value = null;
-  form.value = { name: '', order: (statuses.value.length || 0) + 1, color: '#9CA3AF', isTerminal: false, isDefault: false };
+  form.value = { name: '', order: (statuses.value.length || 0) + 1, color: '#9CA3AF', isTerminal: false, isDefault: false, isWon: false };
   formError.value = '';
   showForm.value = true;
 }
 
 function openEdit(s: Status) {
   editing.value = s;
-  form.value = { name: s.name, order: s.order, color: s.color || '#9CA3AF', isTerminal: s.isTerminal, isDefault: s.isDefault };
+  form.value = { name: s.name, order: s.order, color: s.color || '#9CA3AF', isTerminal: s.isTerminal, isDefault: s.isDefault, isWon: s.isWon };
   formError.value = '';
   showForm.value = true;
 }

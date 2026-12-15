@@ -18,6 +18,7 @@
  * (rare) vẫn < 50ms vì query 1 lần lấy all Friend.
  */
 
+import { getWonStatusIds, shouldStampStatusChange } from '../dashboard/won-status.js';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
 import type { ContactAggregateResult, AutoTagKey, ScoreBreakdown } from './types.js';
@@ -175,9 +176,10 @@ export async function updateContactAggregate(
     // chuyển giai đoạn) cũng phải ghi mốc đổi, không thì Dashboard/Báo cáo không đếm được
     // "chốt trong kỳ". changedByUserId trống = hệ thống tự đổi.
     const before = result.statusId !== null
-      ? await prisma.contact.findUnique({ where: { id: contactId }, select: { statusId: true } })
+      ? await prisma.contact.findUnique({ where: { id: contactId }, select: { statusId: true, orgId: true } })
       : null;
-    const statusChanged = result.statusId !== null && before !== null && before.statusId !== result.statusId;
+    const statusChanged = result.statusId !== null && before !== null && before.statusId !== result.statusId
+      && shouldStampStatusChange(before.statusId, result.statusId, await getWonStatusIds(before.orgId));
 
     await prisma.contact.update({
       where: { id: contactId },

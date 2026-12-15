@@ -4,6 +4,7 @@ import {
   sourceGroupOf,
   statusSpellStats,
   waitingReason,
+  avgDaysExcluding,
 } from '../src/modules/dashboard/pipeline-report-helpers.js';
 import { provinceKey } from '../src/shared/utils/province.js';
 
@@ -63,5 +64,19 @@ describe('waitingReason — vì sao lead chưa được chia', () => {
   });
   it('khác hoa/thường, thừa khoảng trắng vẫn khớp chi nhánh', () => {
     expect(waitingReason(' bắc ninh ', keys(['Bắc Ninh']))).toBe('waiting');
+  });
+});
+
+describe('avgDaysExcluding — KPI số ngày TB, bỏ trạng thái khách nằm luôn (chốt / kết thúc)', () => {
+  const spells = new Map([
+    ['nong', { samples: 2, avgDays: 6 }],
+    ['cham', { samples: 1, avgDays: 30 }],
+    ['ky', { samples: 5, avgDays: 200 }],
+  ]);
+  it('trung bình có trọng số theo số lượt, bỏ trạng thái bị loại', () => {
+    expect(avgDaysExcluding(spells, new Set(['ky']))).toBe(14); // (2*6 + 30) / 3
+  });
+  it('không còn lượt nào → 0', () => {
+    expect(avgDaysExcluding(spells, new Set(['nong', 'cham', 'ky']))).toBe(0);
   });
 });

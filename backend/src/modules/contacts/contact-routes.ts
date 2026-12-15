@@ -24,6 +24,7 @@ import { backfillMissingFriends } from './backfill-missing-friends.js';
 import { backfillFriendDisplayName } from './backfill-friend-display-name.js';
 import { migrateStatusTable } from './status-migration.js';
 import { computeAggregateDisplay, computeViewerPreview, AGGREGATE_INCLUDE } from './contact-aggregate-display.js';
+import { getWonStatusIds, shouldStampStatusChange } from '../dashboard/won-status.js';
 import { getContactScope, assertContactVisible, attachContactCollaboratorByUser, assertContactEditable } from './contact-scope.js';
 import { getZaloScope } from '../zalo/zalo-scope.js';
 import { runAutomationRules } from '../../shared/ee-registry/automation.js';
@@ -1136,10 +1137,13 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
       // 2026-11-13: đổi giai đoạn ở cấp KHÁCH (picker cột 3/4 của chat) → ghi mốc + người đổi
       // để Dashboard/Báo cáo đếm "chốt trong kỳ / ai chốt".
       const statusIdChanging = statusIdPatch !== undefined && statusIdPatch !== existing.statusId;
+      // Đổi giữa hai trạng thái đều là Chốt (Kí HĐ → Xuất cảnh) thì giữ mốc + người chốt cũ.
+      const stampStatusChange = statusIdChanging
+        && shouldStampStatusChange(existing.statusId, statusIdPatch, await getWonStatusIds(user.orgId));
       if (statusIdPatch !== undefined) {
         updateData.statusId = statusIdPatch;
       }
-      if (statusIdChanging) {
+      if (stampStatusChange) {
         updateData.statusChangedAt = new Date();
         updateData.statusChangedByUserId = user.id;
       }

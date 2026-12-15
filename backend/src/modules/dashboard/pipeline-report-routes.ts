@@ -29,6 +29,7 @@ import {
   sourceGroupOf,
   statusSpellStats,
   waitingReason,
+  avgDaysExcluding,
   type SourceGroup,
   type StatusChange,
   type WaitingReason,
@@ -128,19 +129,15 @@ export async function pipelineReportRoutes(app: FastifyInstance): Promise<void> 
         SELECT a.entity_id AS "contactId", a.details->>'newStatusId' AS "statusId", a.created_at AS "at"
         FROM activity_logs a
         WHERE a.org_id = ${orgId} AND a.action = 'status_change' AND a.entity_type = 'contact'
-          AND a.details ? 'newStatusId' AND a.entity_id IS NOT NULL
+          AND a.details->>'newStatusId' IS NOT NULL AND a.entity_id IS NOT NULL
           ${accessFilter}
       `;
       const spells = statusSpellStats(changes.filter((c) => c.statusId), now);
-      let spellSamples = 0;
-      let spellDaysSum = 0;
       const timeInStatus = statuses
         .filter((s) => spells.has(s.id))
         .map((s) => {
           const v = spells.get(s.id)!;
-          spellSamples += v.samples;
-          spellDaysSum += v.avgDays * v.samples;
-          return { name: s.name, avgDays: v.avgDays, samples: v.samples };
+          return { name: s.name, avgDays: v.avgDays, samples: v.samples, closed: closedStatusIds.has(s.id) };
         });
 
       // ── Sổ Chia lead theo sale ───────────────────────────────────────────────
@@ -250,7 +247,7 @@ export async function pipelineReportRoutes(app: FastifyInstance): Promise<void> 
         to: p.to,
         kpis: {
           closeRate: pctOf(newWon, newContacts.length),
-          avgDaysInStatus: spellSamples > 0 ? round1(spellDaysSum / spellSamples) : 0,
+          avgDaysInStatus: avgDaysExcluding(spells, closedStatusIds),
           waitingLeads,
           overdueLeads,
         },

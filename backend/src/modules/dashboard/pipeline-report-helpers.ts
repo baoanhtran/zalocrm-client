@@ -77,3 +77,21 @@ export function waitingReason(province: string | null | undefined, memberProvinc
   if (!key) return 'no_province';
   return memberProvinceKeys.has(key) ? 'waiting' : 'no_branch';
 }
+
+/**
+ * KPI "Số ngày TB ở một trạng thái": trung bình có trọng số theo số lượt, BỎ các trạng thái khách
+ * nằm luôn (chốt / kết thúc) — lượt ở đó kéo tới "bây giờ" nên KPI sẽ tăng mãi dù pipeline không đổi.
+ */
+export function avgDaysExcluding(
+  spells: Map<string, { samples: number; avgDays: number }>,
+  excludeStatusIds: Set<string>,
+): number {
+  let n = 0;
+  let sum = 0;
+  for (const [id, v] of spells) {
+    if (excludeStatusIds.has(id)) continue;
+    n += v.samples;
+    sum += v.avgDays * v.samples;
+  }
+  return n > 0 ? Math.round((sum / n) * 10) / 10 : 0;
+}

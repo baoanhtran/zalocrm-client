@@ -35,10 +35,12 @@ describe('sendFriendRequestTracked', () => {
     expect(prismaMock.friendshipAttempt.upsert).toHaveBeenCalledTimes(1);
     const arg = prismaMock.friendshipAttempt.upsert.mock.calls[0][0];
     expect(arg.where).toEqual({ zaloAccountId_contactId: { zaloAccountId: 'nick1', contactId: 'c1' } });
-    expect(arg.create).toMatchObject({ orgId: 'o1', zaloAccountId: 'nick1', contactId: 'c1', state: 'sent', zaloUidFound: 'uid1', requestMsg: 'xin chào' });
+    expect(arg.create).toMatchObject({ orgId: 'o1', zaloAccountId: 'nick1', contactId: 'c1', state: 'sent', source: 'user', zaloUidFound: 'uid1', requestMsg: 'xin chào' });
     expect(arg.create.sentAt).toBeInstanceOf(Date);
-    expect(arg.update).toMatchObject({ state: 'sent', decidedAt: null, errorCode: null });
+    expect(arg.update).toMatchObject({ state: 'sent', source: 'user', decidedAt: null, errorCode: null });
     expect(arg.update.sentAt).toBeInstanceOf(Date);
+    // Gửi lại cho khách đã có dòng cũ (vd từ chiến dịch): đếm vào ngày gửi lại, nhãn thủ công.
+    expect(arg.update.queuedAt).toBeInstanceOf(Date);
   });
 
   it('Zalo trả lỗi → ném lỗi lên, không ghi attempt', async () => {

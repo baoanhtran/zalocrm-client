@@ -48,6 +48,7 @@
         <div class="kpi">
           <div class="top"><span class="label">Số ngày TB ở một trạng thái</span><span class="kic"><v-icon icon="mdi-timer-sand" size="17" /></span></div>
           <div class="val">{{ fmtNum(data.kpis.avgDaysInStatus) }}<span class="u">ngày</span></div>
+          <div class="delta flat">không tính trạng thái chốt / kết thúc</div>
         </div>
         <div class="kpi accent-warn">
           <div class="top"><span class="label">Lead chờ chia</span><span class="kic"><v-icon icon="mdi-tray-full" size="17" /></span></div>
@@ -92,10 +93,13 @@
               <thead><tr><th>Trạng thái</th><th class="num">Lượt</th><th class="num">Số ngày TB</th></tr></thead>
               <tbody>
                 <tr v-for="s in data.timeInStatus" :key="s.name">
-                  <td><span v-if="s.avgDays > LONG_DAYS" class="dot warn" style="margin-right:6px"></span>{{ s.name }}</td>
+                  <td>
+                    <span v-if="isLong(s)" class="dot warn" style="margin-right:6px"></span>{{ s.name }}
+                    <span v-if="s.closed" class="rk-hint" style="margin-left:4px">(trạng thái cuối)</span>
+                  </td>
                   <td class="num">{{ fmtInt(s.samples) }}</td>
                   <td class="num">
-                    <span v-if="s.avgDays > LONG_DAYS" class="pill warn">{{ fmtNum(s.avgDays) }}</span>
+                    <span v-if="isLong(s)" class="pill warn">{{ fmtNum(s.avgDays) }}</span>
                     <template v-else>{{ fmtNum(s.avgDays) }}</template>
                   </td>
                 </tr>
@@ -223,7 +227,7 @@ interface PipelineData {
   to: string;
   kpis: { closeRate: number; avgDaysInStatus: number; waitingLeads: number; overdueLeads: number };
   statusDist: Array<{ statusId: string | null; name: string; color: string | null; count: number; pct: number }>;
-  timeInStatus: Array<{ name: string; avgDays: number; samples: number }>;
+  timeInStatus: Array<{ name: string; avgDays: number; samples: number; closed: boolean }>;
   bySource: Array<{ group: string; label: string; newContacts: number; contactedPct: number; classifiedPct: number; closed: number; closeRate: number }>;
   distribution: {
     enabled: boolean;
@@ -240,6 +244,8 @@ const REASON_LABEL: Record<Reason, string> = {
 };
 /** Trạng thái giữ khách lâu hơn số ngày này thì tô vàng. */
 const LONG_DAYS = 30;
+/** Trạng thái chốt / kết thúc thì khách nằm luôn — số ngày dài là bình thường, không cảnh báo. */
+const isLong = (s: { avgDays: number; closed: boolean }) => !s.closed && s.avgDays > LONG_DAYS;
 
 const loading = ref(true);
 const data = ref<PipelineData | null>(null);

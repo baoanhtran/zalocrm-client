@@ -27,7 +27,8 @@ export async function sendFriendRequestTracked(accountId: string, message: strin
         zaloAccountId: accountId,
         contactId: contact.id,
         state: 'sent',
-        source: 'manual',
+        // 'user' = lời mời thủ công (nick-metrics + bảng Tài khoản Zalo đếm 'thủ công' theo giá trị này).
+        source: 'user',
         zaloUidFound: uid,
         requestMsg: message,
         queuedAt: now,
@@ -35,6 +36,8 @@ export async function sendFriendRequestTracked(accountId: string, message: strin
       },
       update: {
         state: 'sent',
+        source: 'user',
+        queuedAt: now,
         zaloUidFound: uid,
         requestMsg: message,
         sentAt: now,

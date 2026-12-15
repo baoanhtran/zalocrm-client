@@ -45,6 +45,21 @@ export async function getWonStatusIds(orgId: string): Promise<string[]> {
   return pickWonStatusIds(statuses);
 }
 
+/**
+ * Có ghi mốc status_changed_at/_by khi status_id đổi từ `from` sang `to` không. Đổi giữa HAI
+ * trạng thái đều là Chốt (vd "Đã Kí Hợp Đồng" → "Đã Xuất Cảnh") thì KHÔNG: hợp đồng chỉ tính một
+ * lần, ở tháng ký, cho người chốt — không bị dời sang tháng xuất cảnh / người cập nhật sau.
+ */
+export function shouldStampStatusChange(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  wonIds: Iterable<string>,
+): boolean {
+  if ((from ?? null) === (to ?? null)) return false;
+  const won = new Set(wonIds);
+  return !(from && to && won.has(from) && won.has(to));
+}
+
 /** Prisma không nhận `in: []` an toàn cho mọi engine — dùng id giả để ra 0 kết quả. */
 export function idsOrNone(ids: string[]): string[] {
   return ids.length > 0 ? ids : ['__none__'];

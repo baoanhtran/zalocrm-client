@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { vnDayKey, vnDateOnly, vnDayStart, vnPeriod, vnLastDays } from '../src/shared/utils/vn-time.js';
-import { pickWonStatusIds, type StatusLite } from '../src/modules/dashboard/won-status.js';
+import { pickWonStatusIds, shouldStampStatusChange, type StatusLite } from '../src/modules/dashboard/won-status.js';
 import { decideStaffScope } from '../src/modules/dashboard/viewer-scope.js';
 import { cronHealth, type CronDef } from '../src/shared/cron-heartbeat.js';
 
@@ -142,5 +142,20 @@ describe('cron-heartbeat — cronHealth', () => {
   it('chưa có nhịp: app mới chạy → pending; chạy lâu rồi mà vẫn chưa có → late', () => {
     expect(cronHealth(fiveMin, undefined, now, now - 2 * MIN)).toEqual({ state: 'pending', lastRunMinAgo: null });
     expect(cronHealth(fiveMin, undefined, now, now - 60 * MIN).state).toBe('late');
+  });
+});
+
+describe('shouldStampStatusChange — khi nào ghi mốc "chốt lúc nào, ai chốt"', () => {
+  const won = ['ky', 'xc'];
+  it('đổi sang trạng thái khác → ghi', () => {
+    expect(shouldStampStatusChange('nong', 'ky', won)).toBe(true);
+    expect(shouldStampStatusChange(null, 'nong', won)).toBe(true);
+    expect(shouldStampStatusChange('ky', 'cham', won)).toBe(true);
+  });
+  it('không đổi → không ghi', () => {
+    expect(shouldStampStatusChange('ky', 'ky', won)).toBe(false);
+  });
+  it('Đã Kí Hợp Đồng → Đã Xuất Cảnh (đều là Chốt) → KHÔNG ghi: giữ tháng chốt và người chốt', () => {
+    expect(shouldStampStatusChange('ky', 'xc', won)).toBe(false);
   });
 });

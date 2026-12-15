@@ -227,7 +227,7 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  // Khôi phục bộ mặc định NHÀ THUỐC (thay toàn bộ quy tắc + trọng số/giảm điểm/cấu hình tương tác).
+  // Khôi phục bộ quy tắc mặc định (thay toàn bộ quy tắc + trọng số/giảm điểm/cấu hình tương tác).
   app.post('/api/v1/scoring/reset-defaults', async (request: FastifyRequest, reply: FastifyReply) => {
     const user = request.user!;
     if (user.role !== 'admin' && user.role !== 'owner') {

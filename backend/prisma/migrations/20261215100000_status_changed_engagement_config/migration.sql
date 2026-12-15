@@ -3,7 +3,7 @@
 -- 1) contacts.status_changed_at + status_changed_by_user_id: mốc đổi status_id để đếm
 --    "chốt trong kỳ" và "ai chốt". Trước đây Dashboard đếm chốt bằng updated_at (sửa
 --    tên một khách đã chốt cũng bị tính là chốt lại) và đọc cột status kiểu cũ.
---    Khách cũ để trống: số chốt chỉ tính từ lúc lên bản này.
+--    Khách cũ được điền lại từ nhật ký ở migration 20261215130000_backfill_status_changed.
 -- 2) scoring_configs.engagement_config: điểm tương tác/ngày + ngưỡng nhãn nóng/nguội,
 --    sửa được ở trang "Chấm điểm khách hàng". NULL = dùng mặc định trong code.
 --

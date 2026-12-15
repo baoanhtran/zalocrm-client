@@ -67,7 +67,7 @@ export interface UrgentItem {
   contactName: string;
   contactAvatar?: string;
   unreadCount: number;
-  lastMessageAt: string;
+  lastMessageAt: string | null;
   nickName: string;
   statusName?: string | null;
   statusColor?: string | null;

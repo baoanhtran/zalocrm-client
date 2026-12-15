@@ -228,7 +228,7 @@ export async function dashboardActionHubRoutes(app: FastifyInstance): Promise<vo
             select: { content: true, contentType: true, senderType: true, isDeleted: true },
           },
         },
-        orderBy: { lastMessageAt: 'desc' },
+        orderBy: { lastMessageAt: { sort: 'desc', nulls: 'last' } },
         take: 5,
       });
       // Quyết blur theo chủ nick vs NGƯỜI XEM (không theo target) → manager xem-hộ nick riêng tư bị blur.

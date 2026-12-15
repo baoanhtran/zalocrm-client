@@ -523,7 +523,8 @@ function initials(name?: string | null): string {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
-function ago(iso: string): string {
+function ago(iso: string | null): string {
+  if (!iso) return ''; // hội thoại chưa có tin — new Date(null) = 1970 → "20784 ngày trước"
   const ms = Date.now() - new Date(iso).getTime();
   if (ms < 60000) return 'vừa xong';
   if (ms < 3600000) return Math.floor(ms / 60000) + ' phút trước';

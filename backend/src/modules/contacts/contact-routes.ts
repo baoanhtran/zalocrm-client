@@ -1921,7 +1921,9 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
           // message thật → bug pin-top vĩnh viễn nếu set timestamp.
           lastMessageAt: null,
           unreadCount: 0,
-          isReplied: false,
+          // Chưa có tin nào → không có gì để rep. false ở đây làm Dashboard đếm "Chưa rep"
+          // và đẩy hội thoại rỗng lên đầu "Cần rep gấp" ("20784 ngày trước" = mốc 1970).
+          isReplied: true,
         },
         select: { id: true },
       });
@@ -1974,7 +1976,9 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
           // message thật → bug pin-top vĩnh viễn nếu set timestamp.
           lastMessageAt: null,
           unreadCount: 0,
-          isReplied: false,
+          // Chưa có tin nào → không có gì để rep. false ở đây làm Dashboard đếm "Chưa rep"
+          // và đẩy hội thoại rỗng lên đầu "Cần rep gấp" ("20784 ngày trước" = mốc 1970).
+          isReplied: true,
         },
         select: { id: true },
       });
@@ -2332,7 +2336,9 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
           // message thật → bug pin-top vĩnh viễn nếu set timestamp.
           lastMessageAt: null,
           unreadCount: 0,
-          isReplied: false,
+          // Chưa có tin nào → không có gì để rep. false ở đây làm Dashboard đếm "Chưa rep"
+          // và đẩy hội thoại rỗng lên đầu "Cần rep gấp" ("20784 ngày trước" = mốc 1970).
+          isReplied: true,
         },
         select: { id: true },
       });

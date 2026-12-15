@@ -193,7 +193,7 @@
                     </span>
                   </div>
                   <div v-if="!isCreate" class="kv">
-                    <span class="k">Score <span class="agg">tổng hợp</span></span>
+                    <span class="k">Điểm khách <span class="agg">tổng hợp</span></span>
                     <span class="v"><b :class="scoreClass">{{ Math.round((c?.displayLeadScore ?? c?.leadScore) || 0) }}</b></span>
                   </div>
                   <div v-if="!isCreate" class="kv">
@@ -207,7 +207,7 @@
               <div v-if="!isCreate" class="cpd-attr">
                 <!-- Lead score breakdown 4 chiều -->
                 <div v-if="hasScoreBd" class="attr-card full">
-                  <h4 class="attr-h"><span class="ic">📊</span> Lead Score — {{ Math.round((c?.displayLeadScore ?? c?.leadScore) || 0) }}/100 (4 chiều)</h4>
+                  <h4 class="attr-h"><span class="ic">📊</span> Điểm khách — {{ Math.round((c?.displayLeadScore ?? c?.leadScore) || 0) }}/100</h4>
                   <div class="bd-row">
                     <div v-for="b in scoreBd" :key="b.key" class="bd-it">
                       <div class="bd-l">{{ b.label }} <b>{{ Math.round(b.val) }}</b></div>

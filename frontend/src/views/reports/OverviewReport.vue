@@ -113,28 +113,30 @@ function funnelW(v: any): string {
   const num = Number(v) || 0
   return `${Math.max(0, Math.min(100, (num / funnelMax.value) * 100))}%`
 }
-function isLastFunnel(i: number): boolean {
-  return funnel.value.length > 0 && i === funnel.value.length - 1
-}
 
 const topSales = computed<any[]>(() => data.value?.topSales ?? [])
 const riskNicks = computed<any[]>(() => data.value?.riskNicks ?? [])
 
+function riskLabel(nk: any): string {
+  if (nk?.risk === 'quota') return 'Gần hết quota'
+  if (nk?.risk === 'uptime') return 'Hay rớt kết nối'
+  return nk?.statusLabel || nk?.status || '—'
+}
 function riskDot(risk?: string): string {
   if (risk === 'disconnect') return 'danger'
-  if (risk === 'quota' || risk === 'stranger') return 'warn'
+  if (risk === 'quota' || risk === 'uptime') return 'warn'
   if (risk === 'ok') return 'ok'
   return 'idle'
 }
 function statusPill(risk?: string): string {
   if (risk === 'disconnect') return 'danger'
-  if (risk === 'quota' || risk === 'stranger') return 'warn'
+  if (risk === 'quota' || risk === 'uptime') return 'warn'
   if (risk === 'ok') return 'ok'
   return ''
 }
 function quotaBarClass(risk?: string): string {
   if (risk === 'disconnect') return 'bar danger'
-  if (risk === 'quota' || risk === 'stranger') return 'bar warn'
+  if (risk === 'quota' || risk === 'uptime') return 'bar warn'
   if (risk === 'ok') return 'bar ok'
   return 'bar'
 }
@@ -154,16 +156,13 @@ function quotaW(v: any): string {
         <div>
           <div class="rpt-h1">Tổng quan điều hành</div>
           <div class="rpt-sub">
-            Sức khỏe toàn hệ thống trong một màn: đội nick, tăng trưởng khách hàng, phễu chốt, hoạt động automation.
+            Sức khỏe toàn hệ thống trong một màn: đội nick, tăng trưởng khách hàng, phễu chốt, hiệu suất sale.
           </div>
         </div>
       </div>
       <div class="rpt-actions">
         <button class="rk-btn ghost" @click="load">
           <v-icon icon="mdi-refresh" size="16" /> Làm mới
-        </button>
-        <button class="rk-btn" disabled>
-          <v-icon icon="mdi-file-excel-outline" size="16" /> Xuất Excel
         </button>
       </div>
     </div>
@@ -209,28 +208,23 @@ function quotaW(v: any): string {
         <div class="kpi">
           <div class="top"><span class="label">Tin nhắn hôm nay</span><span class="kic"><v-icon icon="mdi-message-text-outline" size="18" /></span></div>
           <div class="val">{{ n(kpis.msgToday) }}</div>
-          <div class="delta up"><v-icon icon="mdi-robot-outline" size="13" /> {{ n(kpis.msgByBot) }} do bot gửi</div>
+          <div class="delta flat"><v-icon icon="mdi-swap-horizontal" size="13" /> Gửi + nhận</div>
         </div>
       </div>
 
       <!-- KPI ROW 2 -->
-      <div class="grid g-4" style="margin-bottom:18px">
+      <div class="grid g-3" style="margin-bottom:18px">
         <div class="kpi">
           <div class="top"><span class="label">Lịch hẹn hôm nay</span><span class="kic"><v-icon icon="mdi-calendar-clock" size="18" /></span></div>
           <div class="val">{{ n(kpis.apptToday) }}</div>
-          <div class="delta flat"><v-icon icon="mdi-check" size="13" /> {{ n(kpis.apptDone) }} đã hoàn thành</div>
-        </div>
-        <div class="kpi accent-warn">
-          <div class="top"><span class="label">Lead pool đang chờ</span><span class="kic"><v-icon icon="mdi-gift-outline" size="18" /></span></div>
-          <div class="val">{{ n(kpis.leadPoolWaiting) }}</div>
-          <div class="delta down"><v-icon icon="mdi-trending-down" size="13" /> {{ n(kpis.leadPoolAutoReturnSoon) }} sắp auto-trả</div>
+          <div class="delta flat"><v-icon icon="mdi-check" size="13" /> {{ n(kpis.apptDone) }} hoàn thành trong kỳ</div>
         </div>
         <div class="kpi accent-ok">
           <div class="top"><span class="label">Tỉ lệ chốt</span><span class="kic"><v-icon icon="mdi-flag-checkered" size="18" /></span></div>
           <div class="val">{{ pct(kpis.closeRate) }}<span class="u">%</span></div>
           <div class="delta" :class="(Number(kpis.closeRateDelta) || 0) >= 0 ? 'up' : 'down'">
             <v-icon :icon="(Number(kpis.closeRateDelta) || 0) >= 0 ? 'mdi-trending-up' : 'mdi-trending-down'" size="13" />
-            {{ (Number(kpis.closeRateDelta) || 0) >= 0 ? '+' : '' }}{{ pct(kpis.closeRateDelta) }}đ
+            {{ (Number(kpis.closeRateDelta) || 0) >= 0 ? '+' : '' }}{{ pct(kpis.closeRateDelta) }} điểm % vs kỳ trước
           </div>
         </div>
         <div class="kpi">
@@ -271,11 +265,7 @@ function quotaW(v: any): string {
               <div v-for="(f, i) in funnel" :key="i" class="stp">
                 <div class="nm" style="width:78px">{{ f?.status }}</div>
                 <div class="track">
-                  <i
-                    :style="isLastFunnel(i)
-                      ? { width: funnelW(f?.count), background: 'linear-gradient(90deg,#12b76a,#5fd99a)' }
-                      : { width: funnelW(f?.count) }"
-                  ></i>
+                  <i :style="{ width: funnelW(f?.count), ...(f?.color ? { background: f.color } : {}) }"></i>
                   <div class="vv">{{ n(f?.count) }}</div>
                 </div>
               </div>
@@ -329,7 +319,7 @@ function quotaW(v: any): string {
                       <div>{{ nk?.name || '—' }}<div class="sub">Owner: {{ nk?.ownerName || '—' }}</div></div>
                     </div>
                   </td>
-                  <td><span class="pill" :class="statusPill(nk?.risk)">{{ nk?.status || '—' }}</span></td>
+                  <td><span class="pill" :class="statusPill(nk?.risk)">{{ riskLabel(nk) }}</span></td>
                   <td class="num">
                     <template v-if="nk?.quotaPct != null">
                       <div :class="quotaBarClass(nk?.risk)" style="width:60px"><i :style="{ width: quotaW(nk?.quotaPct) }"></i></div>

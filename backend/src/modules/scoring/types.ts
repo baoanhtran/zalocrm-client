@@ -9,6 +9,7 @@
  *
  * Sale view dùng Friend score, Manager view dùng Contact score.
  */
+import type { EngagementConfig } from '../engagement/engagement-config.js';
 
 // ─── Dimension types ──────────────────────────────────────────────────────
 
@@ -238,4 +239,6 @@ export interface ScoringConfigSnapshot {
   autoPromote: boolean;
   stuckDetectionEnabled: boolean;
   explainabilityEnabled: boolean;
+  /** 2026-11-13 — điểm tương tác/ngày + ngưỡng nhãn nóng/nguội (engagement-config.ts). */
+  engagement: EngagementConfig;
 }

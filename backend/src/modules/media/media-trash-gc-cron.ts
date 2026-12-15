@@ -23,6 +23,7 @@
  *                                                  ⚠️ byte MinIO GIỮ NGUYÊN
  */
 import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { withTenant } from '../../shared/tenant/tenant-context.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -37,7 +38,7 @@ function isDryRun(): boolean {
 
 export function startMediaTrashGcCron(): void {
   // 20:30 UTC = 03:30 Vietnam time (UTC+7) — sau contact-profile-sync (03:00 VN), giờ thấp điểm.
-  cron.schedule('30 20 * * *', async () => {
+  scheduleTracked('media-trash-gc', '30 20 * * *', async () => {
     logger.info(`[media-trash-gc] Bắt đầu dọn thùng rác Media (dryRun=${isDryRun()})...`);
     try {
       await runMediaTrashGc();

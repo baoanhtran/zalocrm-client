@@ -40,7 +40,7 @@ const FEATURE_META: Record<string, FeatureMeta> = {
     title: 'Thông báo',
     description: 'Tuỳ chỉnh thông báo in-app, âm thanh, push notification cho mọi sự kiện CRM.',
     bullets: [
-      'Bật/tắt thông báo cho từng loại sự kiện (tin nhắn mới, lịch hẹn, lead score cao...)',
+      'Bật/tắt thông báo cho từng loại sự kiện (tin nhắn mới, lịch hẹn, điểm khách cao...)',
       'Âm thanh notification tuỳ chỉnh',
       'Quiet hours (giờ không làm phiền)',
       'Browser push notification',

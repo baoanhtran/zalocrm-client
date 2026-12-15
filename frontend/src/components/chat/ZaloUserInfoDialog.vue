@@ -174,7 +174,7 @@
             </div>
             <div v-if="crmContact.leadScore > 0" class="zui-stat">
               <div class="zui-stat-num zui-stat-score">{{ crmContact.leadScore }}</div>
-              <div class="zui-stat-label">lead score</div>
+              <div class="zui-stat-label">điểm khách</div>
             </div>
           </div>
           <div v-if="crmTags.length > 0" class="zui-crm-tags">

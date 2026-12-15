@@ -11,7 +11,7 @@
       >
         <div class="sb-icon">💰</div>
         <div class="sb-num">{{ leadDisplay }}</div>
-        <div class="sb-lbl">Lead</div>
+        <div class="sb-lbl">Điểm khách</div>
         <div class="sb-trend" :class="leadTrendClass">{{ leadTrendText }}</div>
       </div>
 
@@ -44,22 +44,19 @@
 
       <!-- 💰 Lead -->
       <template v-if="hovered === 'lead'">
-        <div class="tt-title"><span class="tt-icon">💰</span> Lead Score</div>
+        <div class="tt-title"><span class="tt-icon">💰</span> Điểm khách</div>
         <div class="tt-def">
-          <strong>Khả năng KH có ý mua (0-100).</strong> Hệ thống ĐỌC nội dung tin nhắn + hành vi để chấm.
+          <strong>Khả năng khách mua (0-100).</strong> Hệ thống ĐỌC nội dung tin nhắn + hành vi để chấm.
         </div>
-        <div class="tt-section">Cách tăng điểm:</div>
+        <div class="tt-section">Cách tăng điểm (bộ quy tắc nhà thuốc mặc định):</div>
         <ul class="tt-list">
-          <li>KH gõ keyword "giá / đặt / báo giá / đặt cọc / ship" → <strong>+20</strong> (mạnh nhất)</li>
-          <li>KH gửi voice / video call → <strong>+8</strong> mỗi cuộc</li>
-          <li>KH phản hồi nhanh &lt; 5 phút → <strong>+5</strong></li>
-          <li>KH gửi tin dài &gt; 50 ký tự → <strong>+2</strong> (cap 10/ngày)</li>
-          <li>KH gửi tin bất kỳ → <strong>+3</strong> (cap 15/ngày)</li>
-          <li>KH thả ❤️ 👍 trên tin sale → <strong>+N</strong></li>
-          <li>Sale đặt lịch hẹn cho KH → <strong>stage transition</strong></li>
-          <li>Sale gắn tag VIP / Hot lead → <strong>Fit tăng</strong></li>
-          <li>Sale chuyển stage cao hơn (Mới → Tiếp cận → Hẹn → Báo giá → Chốt) → <strong>+N</strong></li>
+          <li>Khách muốn mua / chốt đơn, hỏi thanh toán, hỏi giá, gửi đơn thuốc → <strong>cộng nhiều</strong></li>
+          <li>Khách đặt lịch hẹn, lịch hẹn hoàn thành → <strong>cộng nhiều</strong></li>
+          <li>Hỏi giao hàng, còn hàng, cách dùng, tư vấn, khuyến mãi, địa chỉ → <strong>cộng</strong></li>
+          <li>Khách nhắn tin, nhắn tin dài, gọi / gửi thoại, trả lời nhanh → <strong>cộng ít</strong></li>
+          <li>Khách chê đắt, từ chối, trả lời cụt; nhà thuốc trả lời chậm → <strong>trừ</strong></li>
         </ul>
+        <div class="tt-action">Điểm từng quy tắc sửa ở Cài đặt → Chấm điểm khách hàng.</div>
       </template>
 
       <!-- 🎯 Priority -->
@@ -68,10 +65,10 @@
         <div class="tt-def">
           <strong>Điểm ưu tiên gọi hôm nay (0-100).</strong> KHÔNG tự đo — là tổng hợp 3 yếu tố:
         </div>
-        <div class="tt-formula">Priority = Lead × 55% + Engagement × 30% + bonus trend</div>
+        <div class="tt-formula">Priority = Điểm khách × 55% + Engagement × 30% + bonus trend</div>
         <div class="tt-section">Cách tăng điểm:</div>
         <ul class="tt-list">
-          <li>Mọi hành động tăng Lead hoặc Engagement (xem 2 tooltip kia)</li>
+          <li>Mọi hành động tăng Điểm khách hoặc Engagement (xem 2 tooltip kia)</li>
           <li>Tạo momentum: nhắn KH đều 3-4 ngày liên tục → trend Engagement ↑ → <strong>bonus +10</strong></li>
           <li>Tránh để KH im lặng &gt; 7 ngày → trend ↓ → <strong>trừ -5</strong></li>
           <li>Đặt lịch hẹn KH sắp tới → bonus event (phase tiếp)</li>
@@ -89,9 +86,9 @@
         <div class="tt-def">
           <strong>Mức tương tác 4 tuần qua (0-100).</strong> KHÔNG đọc nội dung — chỉ đếm hành vi của KH.
         </div>
-        <div class="tt-section">Cách tăng điểm (sale làm gì để KH hành động):</div>
+        <div class="tt-section">Cách tăng điểm (điểm mặc định, sửa ở Cài đặt → Chấm điểm khách hàng):</div>
         <ul class="tt-list">
-          <li>Hỏi xin ảnh / giấy tờ / CMND → KH gửi → <strong>+15</strong> mỗi tin</li>
+          <li>Xin khách gửi ảnh (đơn thuốc, hộp thuốc…) → KH gửi → <strong>+15</strong> mỗi tin</li>
           <li>Khuyến khích KH gọi voice → <strong>+30</strong> mỗi voice</li>
           <li>Gửi content kích thích phản ứng (meme, ảnh sản phẩm đẹp) → KH thả ❤️ → <strong>+30</strong></li>
           <li>Im lặng có chiến lược 1-2 ngày → KH chủ động nhắn trước → <strong>+20/ngày</strong></li>

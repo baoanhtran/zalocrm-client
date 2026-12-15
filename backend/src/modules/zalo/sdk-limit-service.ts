@@ -109,3 +109,23 @@ export function invalidateLimitCache(orgId?: string): void {
   if (!orgId) { cache.clear(); return; }
   for (const k of cache.keys()) if (k.startsWith(`${orgId}:`)) cache.delete(k);
 }
+
+/**
+ * Trần NGÀY của mọi nick × nhóm trong một tổ chức bằng MỘT truy vấn (2026-11-13, cho báo cáo
+ * nhiều nick — gọi getEffectiveLimit lần lượt sẽ là hàng nghìn truy vấn khi cache nguội).
+ * Cùng thứ tự ưu tiên với getEffectiveLimit: trần riêng của nick → trần chung tổ chức → mặc định.
+ */
+export async function loadDailyCaps(orgId: string): Promise<(nickId: string, category: OpCategory) => number> {
+  const rows = await prisma.sdkLimit.findMany({
+    where: { orgId },
+    select: { zaloAccountId: true, category: true, dailyLimit: true },
+  });
+  const nickCap = new Map<string, number>();
+  const orgCap = new Map<string, number>();
+  for (const r of rows) {
+    if (r.zaloAccountId) nickCap.set(`${r.zaloAccountId}:${r.category}`, r.dailyLimit);
+    else orgCap.set(r.category, r.dailyLimit);
+  }
+  return (nickId, category) =>
+    nickCap.get(`${nickId}:${category}`) ?? orgCap.get(category) ?? (DEFAULT_SDK_LIMITS[category] ?? DEFAULT_SDK_LIMITS.message).daily;
+}

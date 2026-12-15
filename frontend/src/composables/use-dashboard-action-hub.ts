@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Nguyễn Tiến Lộc
 /**
- * use-dashboard-action-hub.ts — Dashboard redesign 2026-05-29.
+ * use-dashboard-action-hub.ts — dữ liệu 3 tab Dashboard (me / team / system) + bộ chọn xem hộ.
  *
- * Fetch 3 section (me/team/system) + 2 picker (users/depts) tuỳ role.
- * Render quyết định section nào hiển thị dựa trên user role + permission:
- *   - Sale            → chỉ /me (asUserId = self, picker locked)
- *   - Trưởng phòng    → /me + /team (picker mở)
- *   - Admin           → /me + /team + /system
+ *   - Sale            → chỉ /me
+ *   - Trưởng phòng    → /me + /team
+ *   - Admin/owner     → /me + /team + /system
+ *
+ * 2026-11-13: bỏ Lead Pool + Phiên theo dõi; "của ai" tính theo phạm vi xem (backend
+ * viewer-scope.ts), trạng thái khách lấy từ bảng statuses. Server vẫn tự kiểm quyền —
+ * ở đây chỉ ẩn/hiện tab.
  */
 import { ref, computed } from 'vue';
 import { api } from '@/api';
@@ -20,21 +22,13 @@ export interface PrivacySplit {
 
 export interface MeKpi {
   unreplied: PrivacySplit;
-  todayAppointments: PrivacySplit;
+  todayAppointments: number;
   dormantContacts: PrivacySplit;
   totalContacts: number;
+  newContactsToday: number;
   closedThisMonth: number;
-  /** Dashboard v4 — số phiên theo dõi đang mở */
-  followSessions?: number;
 }
 
-// ── Dashboard v4 2026-06-11 — widget mới ──────────────────────────────────
-export interface SessionsSummary {
-  active: number;
-  replied: number;
-  paused: number;
-  closedThisMonth: number;
-}
 export interface ReminderAppt {
   id: string;
   title: string | null;
@@ -51,18 +45,20 @@ export interface RemindersBlock {
   birthdays: Array<{ id: string; contactName: string }>;
 }
 export interface ScoresBlock {
-  leadAvg: number;
+  intentAvg: number;
+  intentHi: number;
+  intentMid: number;
   engagementAvg: number;
+  engHi: number;
+  engMid: number;
   priorityHigh: number;
-  leadHi: number; leadMid: number;
-  engHi: number; engMid: number;
 }
 export interface InteractionToday {
   sent: number;
   replied: number;
   replyRate: number;
   newFriends: number;
-  newLeads: number;
+  newContacts: number;
 }
 
 export interface UrgentItem {
@@ -73,45 +69,43 @@ export interface UrgentItem {
   unreadCount: number;
   lastMessageAt: string;
   nickName: string;
-  status?: string;
-  // 2026-06-11 — preview tin nhắn cuối (đã redact theo privacy) + cờ blur + nick riêng tư
+  statusName?: string | null;
+  statusColor?: string | null;
+  /** Preview tin cuối (đã redact theo privacy) + cờ blur + nick riêng tư */
   messagePreview?: string;
   redacted?: boolean;
   isPrivateNick?: boolean;
-}
-
-export interface AppointmentItem {
-  id: string;
-  title: string | null;
-  appointmentDate: string;
-  appointmentTime: string | null;
-  location: string | null;
-  contactId?: string;
-  contactName?: string;
 }
 
 export interface QuotaNick {
   id: string;
   displayName: string;
   isPrivate: boolean;
-  messagesToday: number | null;
-  friendsToday: number | null;
+  /** null = nick riêng tư của người khác (che số). */
+  sentToday: number | null;
+  cap: number | null;
+}
+
+export interface StatusCount {
+  statusId: string | null;
+  name: string;
+  color: string | null;
+  count: number;
 }
 
 export interface MeResponse {
   targetUserId: string;
   isViewingSelf: boolean;
+  scope: { nickAll: boolean; contactAll: boolean; nickCount: number };
   kpi: MeKpi;
   urgent: UrgentItem[];
-  appointments: AppointmentItem[];
+  reminders: RemindersBlock;
   quotaNicks: QuotaNick[];
-  // Dashboard v4 — widget mới
-  sessions?: SessionsSummary;
-  reminders?: RemindersBlock;
-  scores?: ScoresBlock;
-  statusBreakdown?: Array<{ status: string; count: number }>;
-  topTags?: Array<{ tag: string; count: number }>;
-  interactionToday?: InteractionToday;
+  quotaNickTotal: number;
+  scores: ScoresBlock;
+  statusBreakdown: StatusCount[];
+  topTags: Array<{ tag: string; count: number }>;
+  interactionToday: InteractionToday;
 }
 
 export interface TeamUser {
@@ -124,44 +118,40 @@ export interface TeamUser {
   hasPrivateNick: boolean;
   privateNickCount: number;
   unreplied: PrivacySplit;
-  todayAppointments: PrivacySplit;
+  todayAppointments: number;
   totalContacts: number;
   closedThisWeek: number;
 }
 
 export interface TeamResponse {
-  scope: { canViewAll: boolean; deptIds: string[]; userCount: number };
+  scope: { all: boolean; userCount: number };
   teamKpi: {
     unreplied: PrivacySplit;
-    todayAppointments: PrivacySplit;
+    todayAppointments: number;
     totalContacts: number;
     closedThisWeek: number;
   };
   topUser: { userId: string; fullName: string; closedThisWeek: number } | null;
   perUser: TeamUser[];
-  // Dashboard v4 — widget mới
-  followSessions?: { active: number; replied: number };
-  responsePerf?: { sent: number; replied: number; replyRate: number };
-  leadPool?: { pending: number; claimedToday: number; forgotten: number };
+  responsePerf: { sent: number; replied: number; replyRate: number; forgotten: number };
 }
 
 export interface SystemResponse {
   orgKpi: {
     totalNicks: number;
-    nickHealth: { healthy: number; overlimit: number; banned: number; offline: number; private: number };
-    newLeadsThisMonth: number;
+    nickHealth: { healthy: number; needRelogin: number; private: number };
+    newContactsThisMonth: number;
     totalContacts: number;
     auditCountToday: number;
-    followSessions?: number;
   };
   deptRanking: Array<{
-    departmentId: string;
+    departmentId: string | null;
     departmentName: string;
     memberCount: number;
-    newLeadsThisMonth: number;
+    newContactsThisMonth: number;
     closedThisMonth: number;
   }>;
-  funnel: Array<{ status: string | null; count: number }>;
+  funnel: StatusCount[];
   recentAudit: Array<{
     id: string;
     actorName: string;
@@ -181,34 +171,22 @@ export interface PickerUser {
   isSelf: boolean;
 }
 
-export interface PickerDept {
-  id: string;
-  name: string;
-  path: string;
-  memberCount: number;
-}
-
 export function useDashboardActionHub() {
   const auth = useAuthStore();
   const me = ref<MeResponse | null>(null);
   const team = ref<TeamResponse | null>(null);
   const system = ref<SystemResponse | null>(null);
   const pickerUsers = ref<PickerUser[]>([]);
-  const pickerDepts = ref<PickerDept[]>([]);
   const pickerCanViewAll = ref(false);
 
-  // Currently viewed user/depts (picker state)
+  // Người đang được xem (bộ chọn xem hộ). null = chính mình.
   const viewAsUserId = ref<string | null>(null);
-  const selectedDeptIds = ref<string[]>([]);
 
   const loadingMe = ref(false);
   const loadingTeam = ref(false);
   const loadingSystem = ref(false);
 
-  // Role gating — section render quyết định ở component, đây chỉ helper.
-  // 2026-06-11 Dashboard v4: /profile giờ trả deptRole + canViewAll → auth.isManager
-  // (leader/deputy/admin/grant view_all) quyết tab "Quản lý team". /team + /system
-  // VẪN enforce RBAC ở server (requireGrant + getOwnerScope) — đây chỉ ẩn/hiện tab.
+  // auth.isManager = leader/deputy/admin/grant view_all → tab "Quản lý team".
   const isAdmin = computed(() => auth.isAdmin);
   const hasTeamSection = computed(() => auth.isManager);
   const hasSystemSection = computed(() => isAdmin.value);
@@ -228,15 +206,13 @@ export function useDashboardActionHub() {
     }
   }
 
-  async function fetchTeam(deptIds?: string[]) {
+  async function fetchTeam() {
     loadingTeam.value = true;
     try {
-      const params = deptIds && deptIds.length > 0 ? { deptIds: deptIds.join(',') } : {};
-      const res = await api.get('/dashboard/action-hub/team', { params });
+      const res = await api.get('/dashboard/action-hub/team');
       team.value = res.data;
-      selectedDeptIds.value = deptIds ?? [];
     } catch (err: any) {
-      // 403 nếu user không có quyền — silent fail, không crash UI
+      // 403 nếu user không có quyền — im lặng, không làm vỡ UI
       if (err?.response?.status !== 403) {
         console.error('[dashboard-hub] fetchTeam error:', err?.response?.data ?? err);
       }
@@ -271,26 +247,13 @@ export function useDashboardActionHub() {
     }
   }
 
-  async function fetchPickerDepts() {
-    try {
-      const res = await api.get('/dashboard/action-hub/picker/depts');
-      pickerDepts.value = res.data.depts;
-    } catch (err) {
-      console.error('[dashboard-hub] picker/depts error:', err);
-    }
-  }
-
   async function fetchAll() {
-    // Sale: chỉ /me. Manager/admin: parallel /me + /team + /system (system bị 403 silent).
     const tasks: Promise<void>[] = [fetchMe()];
     if (hasTeamSection.value || isAdmin.value) {
       tasks.push(fetchTeam());
       tasks.push(fetchPickerUsers());
-      tasks.push(fetchPickerDepts());
     }
-    if (hasSystemSection.value) {
-      tasks.push(fetchSystem());
-    }
+    if (hasSystemSection.value) tasks.push(fetchSystem());
     await Promise.all(tasks);
   }
 
@@ -299,10 +262,8 @@ export function useDashboardActionHub() {
     team,
     system,
     pickerUsers,
-    pickerDepts,
     pickerCanViewAll,
     viewAsUserId,
-    selectedDeptIds,
     loadingMe,
     loadingTeam,
     loadingSystem,
@@ -313,7 +274,6 @@ export function useDashboardActionHub() {
     fetchTeam,
     fetchSystem,
     fetchPickerUsers,
-    fetchPickerDepts,
     fetchAll,
   };
 }

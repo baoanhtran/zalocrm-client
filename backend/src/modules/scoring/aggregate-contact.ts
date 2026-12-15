@@ -163,11 +163,22 @@ export async function computeContactAggregate(
  * @param contactId - Contact UUID
  * @returns updated Contact partial fields (chưa fetch full row)
  */
-export async function updateContactAggregate(contactId: string): Promise<void> {
+export async function updateContactAggregate(
+  contactId: string,
+  opts: { changedByUserId?: string | null } = {},
+): Promise<void> {
   const result = await computeContactAggregate(contactId);
   if (!result) return;
 
   try {
+    // 2026-11-13 — status_id đổi qua đường tổng hợp từ friends (đổi trạng thái theo nick, tự
+    // chuyển giai đoạn) cũng phải ghi mốc đổi, không thì Dashboard/Báo cáo không đếm được
+    // "chốt trong kỳ". changedByUserId trống = hệ thống tự đổi.
+    const before = result.statusId !== null
+      ? await prisma.contact.findUnique({ where: { id: contactId }, select: { statusId: true } })
+      : null;
+    const statusChanged = result.statusId !== null && before !== null && before.statusId !== result.statusId;
+
     await prisma.contact.update({
       where: { id: contactId },
       data: {
@@ -176,6 +187,9 @@ export async function updateContactAggregate(contactId: string): Promise<void> {
         // (vd lead Pool KH-không-Zalo: status được set thẳng vào Contact, chưa có Friend mang status).
         // Chỉ cập nhật khi aggregate ra status thật (≥1 Friend có status). Giữ status sale đã set.
         ...(result.statusId !== null ? { statusId: result.statusId } : {}),
+        ...(statusChanged
+          ? { statusChangedAt: new Date(), statusChangedByUserId: opts.changedByUserId ?? null }
+          : {}),
         ownerFriendId: result.ownerFriendId,
         aggregateBreakdown: result.aggregateBreakdown as any,
         autoTags: result.autoTags,

@@ -140,7 +140,7 @@ const SYSTEM_ROLES: SystemRole[] = [
     description: 'Quản lý cấu hình tổ chức, nhân viên, dữ liệu CRM nhưng không xoá được tổ chức.',
     highlights: [
       'CRUD nhân viên, đội nhóm',
-      'Cấu hình Tag, Stage, Lead scoring',
+      'Cấu hình Tag, Stage, Chấm điểm khách hàng',
       'Quản lý Tài khoản Zalo',
       'Không truy cập Billing + Audit log',
     ],

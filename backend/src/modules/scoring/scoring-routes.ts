@@ -27,7 +27,12 @@ import { logger } from '../../shared/utils/logger.js';
 import { logActivity } from '../activity/activity-logger.js';
 import { getScoringConfig, invalidateCache } from './config-cache.js';
 import { manualPromote, evaluateAndPromote } from './stage-promotion.js';
-import { seedScoringDefaults } from './seed-defaults.js';
+import { seedScoringDefaults, resetScoringToDefaults } from './seed-defaults.js';
+import { DEFAULT_SCORING_CONFIG, LIVE_ACTION_SIGNAL_KEYS } from './constants.js';
+import { validateRuleEdit, makeKeywordRuleKey } from './rule-validation.js';
+import { validateEngagementConfig } from '../engagement/engagement-config.js';
+import { startOrgEngagementRecompute, getOrgEngagementRecomputeStatus } from '../engagement/engagement-cron.js';
+import { Prisma } from '@prisma/client';
 import { recomputeFriendFinalScore } from './scoring-hooks.js';
 import { zaloPool } from '../zalo/zalo-pool.js';
 import { zaloRateLimiter } from '../zalo/zalo-rate-limiter.js';
@@ -60,7 +65,7 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
     if (user.role !== 'admin' && user.role !== 'owner') {
       return reply.status(403).send({ error: 'forbidden' });
     }
-    const body = request.body as Record<string, any>;
+    const body = (request.body ?? {}) as Record<string, any>;
 
     // Validate weights sum
     if (
@@ -70,17 +75,25 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
       body.weightVelocity != null
     ) {
       const existing = await prisma.scoringConfig.findUnique({ where: { orgId: user.orgId } });
-      const e = body.weightEngagement ?? existing?.weightEngagement ?? 35;
-      const i = body.weightIntent ?? existing?.weightIntent ?? 30;
-      const f = body.weightFit ?? existing?.weightFit ?? 15;
-      const v = body.weightVelocity ?? existing?.weightVelocity ?? 20;
+      const e = body.weightEngagement ?? existing?.weightEngagement ?? DEFAULT_SCORING_CONFIG.weightEngagement;
+      const i = body.weightIntent ?? existing?.weightIntent ?? DEFAULT_SCORING_CONFIG.weightIntent;
+      const f = body.weightFit ?? existing?.weightFit ?? DEFAULT_SCORING_CONFIG.weightFit;
+      const v = body.weightVelocity ?? existing?.weightVelocity ?? DEFAULT_SCORING_CONFIG.weightVelocity;
       const sum = e + i + f + v;
       if (sum !== 100) {
-        return reply.status(400).send({ error: 'weights_must_sum_100', got: sum });
+        return reply.status(400).send({ error: 'weights_must_sum_100', message: `Tổng trọng số phải bằng 100 (đang là ${sum})`, got: sum });
       }
     }
 
+    // 2026-11-13 — cấu hình Engagement (điểm tương tác/ngày + ngưỡng nóng/nguội).
+    let engagement: ReturnType<typeof validateEngagementConfig> | null = null;
+    if (body.engagement !== undefined) {
+      engagement = validateEngagementConfig(body.engagement);
+      if (!engagement.ok) return reply.status(400).send({ error: 'invalid_engagement_config', message: engagement.error });
+    }
+
     try {
+      const before = engagement ? await getScoringConfig(user.orgId) : null;
       const updated = await prisma.scoringConfig.upsert({
         where: { orgId: user.orgId },
         update: {
@@ -95,17 +108,22 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
           autoPromote: body.autoPromote,
           stuckDetectionEnabled: body.stuckDetectionEnabled,
           explainabilityEnabled: body.explainabilityEnabled,
+          ...(engagement?.ok ? { engagementConfig: engagement.value as unknown as Prisma.InputJsonValue } : {}),
         },
         create: {
           orgId: user.orgId,
-          weightEngagement: body.weightEngagement ?? 35,
-          weightIntent: body.weightIntent ?? 30,
-          weightFit: body.weightFit ?? 15,
-          weightVelocity: body.weightVelocity ?? 20,
+          ...DEFAULT_SCORING_CONFIG,
+          ...(engagement?.ok ? { engagementConfig: engagement.value as unknown as Prisma.InputJsonValue } : {}),
         },
       });
 
       invalidateCache(user.orgId);
+
+      // Đổi điểm tương tác/ngưỡng → tính lại điểm ngày + nhãn cả tổ chức (chạy nền).
+      let engagementRecompute = null;
+      if (engagement?.ok && before && JSON.stringify(before.engagement) !== JSON.stringify(engagement.value)) {
+        engagementRecompute = startOrgEngagementRecompute(user.orgId);
+      }
 
       logActivity({
         orgId: user.orgId,
@@ -117,7 +135,7 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
         details: body,
       });
 
-      return updated;
+      return { ...(await getScoringConfig(user.orgId)), engagementRecompute };
     } catch (err) {
       logger.error({ err }, 'PUT scoring config failed');
       return reply.status(500).send({ error: 'internal_error' });
@@ -134,13 +152,109 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
     try {
       const rules = await prisma.scoreSignalRule.findMany({
         where: { orgId: user.orgId },
-        orderBy: [{ dimension: 'asc' }, { signalKey: 'asc' }],
+        orderBy: [{ ruleType: 'asc' }, { dimension: 'asc' }, { createdAt: 'asc' }],
       });
-      return rules;
+      // 2026-11-13: chỉ trả quy tắc có cơ chế phát hiện chạy được (từ khoá + hành động có code
+      // kích). Quy tắc 'profile'/'velocity'/hành động không ai kích còn sót ở tổ chức cũ → ẩn.
+      return rules.filter((r) => r.ruleType === 'keyword' || (r.ruleType === 'action' && LIVE_ACTION_SIGNAL_KEYS.includes(r.signalKey)));
     } catch (err) {
       logger.error({ err }, 'GET scoring rules failed');
       return reply.status(500).send({ error: 'internal_error' });
     }
+  });
+
+  // Thêm quy tắc TỪ KHOÁ (quy tắc tự động gắn với code nên không thêm được).
+  app.post('/api/v1/scoring/rules', async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = request.user!;
+    if (user.role !== 'admin' && user.role !== 'owner') {
+      return reply.status(403).send({ error: 'forbidden' });
+    }
+    const v = validateRuleEdit(request.body, { ruleType: 'keyword', isCreate: true });
+    if (!v.ok) return reply.status(400).send({ error: 'invalid_rule', message: v.error });
+    try {
+      const existing = await prisma.scoreSignalRule.findMany({ where: { orgId: user.orgId }, select: { signalKey: true } });
+      const signalKey = makeKeywordRuleKey(v.value.label!, new Set(existing.map((r) => r.signalKey)));
+      const created = await prisma.scoreSignalRule.create({
+        data: {
+          orgId: user.orgId,
+          signalKey,
+          dimension: v.value.dimension!,
+          ruleType: 'keyword',
+          delta: v.value.delta!,
+          capPerDay: v.value.capPerDay ?? null,
+          capTotal: v.value.capTotal ?? null,
+          keywords: v.value.keywords!,
+          label: v.value.label!,
+          applicableStages: [],
+          enabled: v.value.enabled ?? true,
+        },
+      });
+      invalidateCache(user.orgId);
+      logActivity({
+        orgId: user.orgId, userId: user.id, action: 'scoring_rule_create',
+        entityType: 'score_signal_rule', entityId: created.id, category: 'system',
+        details: { signalKey, label: created.label },
+      });
+      return created;
+    } catch (err) {
+      logger.error({ err }, 'POST scoring rule failed');
+      return reply.status(500).send({ error: 'internal_error' });
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/v1/scoring/rules/:id', async (request, reply) => {
+    const user = request.user!;
+    if (user.role !== 'admin' && user.role !== 'owner') {
+      return reply.status(403).send({ error: 'forbidden' });
+    }
+    try {
+      const rule = await prisma.scoreSignalRule.findFirst({ where: { id: request.params.id, orgId: user.orgId } });
+      if (!rule) return reply.status(404).send({ error: 'rule_not_found' });
+      if (rule.ruleType !== 'keyword') {
+        return reply.status(400).send({ error: 'rule_not_deletable', message: 'Quy tắc tự động gắn với code — chỉ tắt được, không xoá được' });
+      }
+      await prisma.scoreSignalRule.delete({ where: { id: rule.id } });
+      invalidateCache(user.orgId);
+      logActivity({
+        orgId: user.orgId, userId: user.id, action: 'scoring_rule_delete',
+        entityType: 'score_signal_rule', entityId: rule.id, category: 'system',
+        details: { signalKey: rule.signalKey, label: rule.label },
+      });
+      return { ok: true };
+    } catch (err) {
+      logger.error({ err }, 'DELETE scoring rule failed');
+      return reply.status(500).send({ error: 'internal_error' });
+    }
+  });
+
+  // Khôi phục bộ mặc định NHÀ THUỐC (thay toàn bộ quy tắc + trọng số/giảm điểm/cấu hình tương tác).
+  app.post('/api/v1/scoring/reset-defaults', async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = request.user!;
+    if (user.role !== 'admin' && user.role !== 'owner') {
+      return reply.status(403).send({ error: 'forbidden' });
+    }
+    try {
+      const result = await resetScoringToDefaults(user.orgId);
+      const engagementRecompute = startOrgEngagementRecompute(user.orgId);
+      logActivity({
+        orgId: user.orgId, userId: user.id, action: 'scoring_reset_defaults',
+        entityType: 'scoring_config', entityId: user.orgId, category: 'system',
+        details: result,
+      });
+      return { ...result, engagementRecompute };
+    } catch (err) {
+      logger.error({ err }, 'reset scoring defaults failed');
+      return reply.status(500).send({ error: 'internal_error' });
+    }
+  });
+
+  // Trạng thái lần "tính lại Engagement cả tổ chức" gần nhất (giao diện hỏi định kỳ khi đang chạy).
+  app.get('/api/v1/scoring/engagement-recompute', async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = request.user!;
+    if (user.role !== 'admin' && user.role !== 'owner') {
+      return reply.status(403).send({ error: 'forbidden' });
+    }
+    return getOrgEngagementRecomputeStatus(user.orgId);
   });
 
   app.put<{ Params: { id: string } }>(
@@ -150,7 +264,7 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
       if (user.role !== 'admin' && user.role !== 'owner') {
         return reply.status(403).send({ error: 'forbidden' });
       }
-      const body = request.body as Record<string, any>;
+      const body = (request.body ?? {}) as Record<string, any>;
 
       try {
         const rule = await prisma.scoreSignalRule.findUnique({
@@ -160,16 +274,15 @@ export async function scoringRoutes(app: FastifyInstance): Promise<void> {
           return reply.status(404).send({ error: 'rule_not_found' });
         }
 
+        // 2026-11-13: kiểm dữ liệu (trước đây ghi thẳng body vào DB). Không cho đổi kiểu quy tắc.
+        const v = validateRuleEdit(body, { ruleType: rule.ruleType, isCreate: false });
+        if (!v.ok) return reply.status(400).send({ error: 'invalid_rule', message: v.error });
+
         const updated = await prisma.scoreSignalRule.update({
           where: { id: request.params.id },
           data: {
-            delta: body.delta,
-            capPerDay: body.capPerDay,
-            capTotal: body.capTotal,
-            keywords: body.keywords,
-            label: body.label,
-            applicableStages: body.applicableStages,
-            enabled: body.enabled,
+            ...v.value,
+            ...(Array.isArray(body.applicableStages) ? { applicableStages: body.applicableStages.filter((s: unknown) => typeof s === 'string') } : {}),
           },
         });
 

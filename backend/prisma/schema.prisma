@@ -709,6 +709,12 @@ model Contact {
   priorityScore     Int?      @map("priority_score")
   priorityUpdatedAt DateTime? @map("priority_updated_at")
 
+  // Dashboard/Báo cáo 2026-11-13 — mốc đổi status_id để đếm "chốt trong kỳ" và "ai chốt".
+  // Ghi ở MỌI chỗ đổi contacts.status_id (PUT contact, tổng hợp từ friends, tự chuyển giai
+  // đoạn). by = null khi hệ thống tự đổi. Trống = chưa đổi lần nào kể từ khi có cột.
+  statusChangedAt       DateTime? @map("status_changed_at")
+  statusChangedByUserId String?   @map("status_changed_by_user_id")
+
   // Wave 2 Welcome Probe 2026-05-29 — last welcome sent (after friend accept)
   // LEGACY 2026-06-02: display hint only (last welcome ever). Dedup source of truth
   // moved to FriendRequestOutbox (contactId, triggerId) — per-(contact, trigger) semantic.
@@ -749,6 +755,7 @@ model Contact {
   @@index([orgId, acceptedNicksCount])
   @@index([orgId, parentContactId])
   @@index([orgId, statusId])
+  @@index([orgId, statusChangedAt])
   // Phase Lead Pool FIFO 2026-06-15 — index phục vụ ORDER BY vòng tua. Prisma không
   // khai báo được NULLS FIRST trong @@index → migration SQL tự thêm tay (xem migration).
   @@index([orgId, pooledCount, lastPooledAt])
@@ -2097,6 +2104,10 @@ model ScoringConfig {
   // explainabilityEnabled: lưu scoreBreakdown JSON cho UI explainability.
   // Disable cho org muốn save space (production thường để true).
   explainabilityEnabled Boolean @default(true) @map("explainability_enabled")
+
+  // 2026-11-13 — điểm tương tác/ngày + ngưỡng nhãn nóng/nguội của Engagement, sửa ở trang
+  // "Chấm điểm khách hàng". NULL = dùng mặc định trong code (engagement-config.ts).
+  engagementConfig Json? @map("engagement_config")
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

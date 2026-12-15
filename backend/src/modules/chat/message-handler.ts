@@ -501,8 +501,9 @@ export async function handleIncomingMessage(
           // customerInitiated: KH nhắn trước trong ngày (chỉ khi inbound + chưa có activity nào hôm nay)
           let customerInitiated = false;
           if (!msg.isSelf) {
-            const today = new Date(sentAt);
-            const startOfDay = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+            // Ngày theo giờ VN (khớp contact_engagement_daily.date — 2026-11-13).
+            const { vnDayRange } = await import('../../shared/utils/vn-time.js');
+            const startOfDay = vnDayRange(new Date(sentAt)).today;
             const priorToday = await prisma.message.findFirst({
               where: {
                 conversationId: conversation.id,

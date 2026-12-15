@@ -9,6 +9,7 @@
  * Run daily 02:00 Vietnam time (19:00 UTC prev day). Idempotent qua dedup check.
  */
 import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { withTenant } from '../../shared/tenant/tenant-context.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -18,7 +19,7 @@ const SILENT_THRESHOLD_DAYS = 30;
 
 export function startInteractionCron(): void {
   // 19:00 UTC = 02:00 Vietnam time (UTC+7) — chạy sau midnight VN time
-  cron.schedule('0 19 * * *', async () => {
+  scheduleTracked('interaction-silent', '0 19 * * *', async () => {
     logger.info('[interaction-cron] Scanning for silent_30d contacts...');
     try {
       await runSilentDetection();

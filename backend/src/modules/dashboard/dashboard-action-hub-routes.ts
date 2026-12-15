@@ -1,77 +1,76 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Nguyễn Tiến Lộc
 /**
- * dashboard-action-hub-routes.ts — Dashboard redesign 2026-05-29.
+ * dashboard-action-hub-routes.ts — 3 tab Dashboard theo role.
+ *   GET /dashboard/action-hub/me?asUserId=X  — "Việc của tôi"
+ *   GET /dashboard/action-hub/team           — "Quản lý team"
+ *   GET /dashboard/action-hub/system         — "Quản lý hệ thống" (owner/admin)
  *
- * 3 endpoint scroll-stack theo role:
- *   GET /dashboard/me?asUserId=X     — section "Việc của tôi"
- *   GET /dashboard/team?deptIds=A,B  — section "Quản lý team"
- *   GET /dashboard/system            — section "Quản lý hệ thống" (admin only)
+ * 2026-11-13 — viết lại phần số liệu (user chốt 3A/4A/5A):
+ *   - "của ai" theo viewer-scope.ts: nick/khách/lịch hẹn/chốt — thôi dùng assigned_user_id
+ *     (khách vào từ Zalo không được gán nên mọi ô đếm theo nó luôn 0).
+ *   - Trạng thái khách đọc status_id → bảng statuses; "Chốt" theo won-status.ts, "chốt trong
+ *     kỳ" theo status_changed_at (trước đây tìm mã 'closed_won/chot/closed' của cột status cũ —
+ *     mã không bao giờ có → luôn 0).
+ *   - Bỏ Lead Pool + Phiên theo dõi (care_sessions không ai ghi ở bản Community).
  *
- * Privacy v2 split: query nick privacyMode='sub' (public) vs 'main' (private).
- * Returns { public: N, private: M } cho mọi KPI — frontend show `N +🔒M`.
- *
- * RBAC check view-as-X:
- *   - X == self.id              → ok
- *   - X != self.id              → required getOwnerScope.visibleUserIds bao gồm X
- *   - admin                     → bypass (canViewAll)
- *
- * Audit log: chỉ log action POST/PATCH (impersonate-action middleware).
- *   GET endpoint KHÔNG log (anh chốt Q3 2026-05-29 — view spam).
+ * Privacy v2: KPI hội thoại tách {public, private} theo privacyMode của nick ('main' = riêng tư).
+ * Nội dung tin nick riêng tư redact server-side (canSeeConversationContent) — ĐỪNG bỏ.
+ * GET không ghi audit (anh chốt Q3 2026-05-29 — view spam).
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { authMiddleware } from '../auth/auth-middleware.js';
 import { logger } from '../../shared/utils/logger.js';
 import { getOwnerScope } from '../rbac/owner-scope.js';
-import { userHasGrant } from '../rbac/permission-group-service.js';
-// FIX 2026-08-11: mốc ngày/tháng VN gom về shared/utils/vn-time (bản cũ dựng bằng
-// new Date(y,m,d) → lệch theo TZ container, "hôm nay" bắt đầu lúc 17:00 hôm trước).
 import { vnDayRange, vnMonthStart } from '../../shared/utils/vn-time.js';
-// FIX 2026-08-11: luật "chưa rep" dùng chung với màn Tin nhắn (bỏ điều kiện unreadCount).
 import { unrepliedKpiWhere, urgentConversationWhere } from '../chat/unreplied-filter.js';
+import { zaloPool } from '../zalo/zalo-pool.js';
+import { zaloRateLimiter } from '../zalo/zalo-rate-limiter.js';
+import { getEffectiveLimit } from '../zalo/sdk-limit-service.js';
+import { getWonStatusIds, idsOrNone } from './won-status.js';
+import {
+  resolvePersonalScope,
+  personalContactWhere,
+  personalApptWhere,
+  personalClosedByWhere,
+  resolveStaffScope,
+  staffUserWhere,
+  staffContactWhere,
+  staffApptWhere,
+  type PersonalScope,
+} from './viewer-scope.js';
 
-// ── Helpers ────────────────────────────────────────────────────────────────
+const DAY_MS = 86_400_000;
+/** Số nick tối đa hiện ở thẻ "Quota nick hôm nay" (chủ/admin có thể có ~100 nick). */
+const QUOTA_NICK_LIMIT = 8;
 
-/**
- * Split count theo privacyMode của nick. Trả {public, private}.
- * - public  = count từ nick privacyMode='sub'
- * - private = count từ nick privacyMode='main'
- *
- * Frontend hiển thị dạng `5 +🔒7` (anh chốt E2=B 2026-05-29 — transparent
- * về tổng tải, không lộ nội dung).
- */
 interface PrivacySplit {
   public: number;
   private: number;
 }
 
-async function splitByPrivacy(
-  orgId: string,
-  ownerUserId: string,
-  countFn: (zaloAccountIds: string[]) => Promise<number>,
-): Promise<PrivacySplit> {
-  const nicks = await prisma.zaloAccount.findMany({
-    where: { orgId, ownerUserId, archivedAt: null },
-    select: { id: true, privacyMode: true },
-  });
-  const publicIds = nicks.filter((n) => n.privacyMode === 'sub').map((n) => n.id);
-  const privateIds = nicks.filter((n) => n.privacyMode === 'main').map((n) => n.id);
-  const [pub, priv] = await Promise.all([
-    publicIds.length > 0 ? countFn(publicIds) : Promise.resolve(0),
-    privateIds.length > 0 ? countFn(privateIds) : Promise.resolve(0),
-  ]);
-  return { public: pub, private: priv };
+/** Cộng dồn count theo nick thành {public, private}. */
+function splitByNick(rows: Array<{ zaloAccountId: string; _count: number }>, privateIds: Set<string>): PrivacySplit {
+  const out: PrivacySplit = { public: 0, private: 0 };
+  for (const r of rows) {
+    if (privateIds.has(r.zaloAccountId)) out.private += r._count;
+    else out.public += r._count;
+  }
+  return out;
+}
+
+/** Điều kiện SQL "khách thuộc phạm vi cá nhân" cho các truy vấn thô (alias bảng contacts = c). */
+function personalContactSql(scope: PersonalScope): Prisma.Sql {
+  return scope.contactAll
+    ? Prisma.sql`TRUE`
+    : Prisma.sql`EXISTS (SELECT 1 FROM contact_access ca WHERE ca.contact_id = c.id AND ca.user_id = ${scope.userId})`;
 }
 
 /**
- * RBAC check: viewerId có quyền xem dashboard của targetUserId không?
- *
- * Rules:
- *   - viewer == target          → ok
- *   - viewer admin/owner        → ok (canViewAll)
- *   - viewer leader của dept    → ok nếu target ∈ subtree
- *   - others                    → 403
+ * RBAC xem-hộ: viewer == target → ok; owner/admin/view_all → ok; trưởng phòng → target thuộc
+ * cây phòng ban; còn lại → 403.
  */
 async function canViewUserDashboard(args: {
   viewerId: string;
@@ -81,340 +80,206 @@ async function canViewUserDashboard(args: {
 }): Promise<boolean> {
   const { viewerId, viewerOrgId, viewerRole, targetUserId } = args;
   if (viewerId === targetUserId) return true;
-
-  const scope = await getOwnerScope({
-    userId: viewerId,
-    orgId: viewerOrgId,
-    legacyRole: viewerRole,
-    resource: 'contact',
-  });
+  const scope = await getOwnerScope({ userId: viewerId, orgId: viewerOrgId, legacyRole: viewerRole, resource: 'contact' });
   if (scope.canViewAll) return true;
   return scope.visibleUserIds.includes(targetUserId);
 }
 
-// ── Routes ─────────────────────────────────────────────────────────────────
+type ApptRow = {
+  id: string;
+  title: string | null;
+  appointmentDate: Date;
+  appointmentTime: string | null;
+  location: string | null;
+  contact: { id: string; fullName: string | null; crmName: string | null } | null;
+};
+const APPT_SELECT = {
+  id: true, title: true, appointmentDate: true, appointmentTime: true, location: true,
+  contact: { select: { id: true, fullName: true, crmName: true } },
+} as const;
+const apptItem = (a: ApptRow) => ({
+  id: a.id,
+  title: a.title,
+  appointmentDate: a.appointmentDate,
+  appointmentTime: a.appointmentTime,
+  location: a.location,
+  contactId: a.contact?.id,
+  contactName: a.contact?.crmName || a.contact?.fullName || null,
+});
 
 export async function dashboardActionHubRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', authMiddleware);
 
-  // ─── GET /dashboard/me ────────────────────────────────────────────────
-  // Section 1: "Việc của tôi". Sale chỉ self. Trưởng phòng/admin có thể
-  // pass ?asUserId=X để xem dashboard cá nhân của NV cấp dưới (full action,
-  // anh chốt B 2026-05-29).
-  app.get('/api/v1/dashboard/action-hub/me', async (
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) => {
+  // ─── GET /dashboard/action-hub/me — "Việc của tôi" ───────────────────────
+  app.get('/api/v1/dashboard/action-hub/me', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const viewer = request.user!;
+      const orgId = viewer.orgId;
       const query = request.query as { asUserId?: string };
       const targetUserId = query.asUserId ?? viewer.id;
 
-      // RBAC check view-as-X
       const canView = await canViewUserDashboard({
-        viewerId: viewer.id,
-        viewerOrgId: viewer.orgId,
-        viewerRole: viewer.role,
-        targetUserId,
+        viewerId: viewer.id, viewerOrgId: orgId, viewerRole: viewer.role, targetUserId,
       });
       if (!canView) {
-        return reply.status(403).send({
-          error: 'Bạn không có quyền xem dashboard của user này',
-          code: 'DASHBOARD_FORBIDDEN',
-        });
+        return reply.status(403).send({ error: 'Bạn không có quyền xem dashboard của user này', code: 'DASHBOARD_FORBIDDEN' });
       }
+      // Xem hộ → áp luật phạm vi theo role của NGƯỜI ĐƯỢC XEM.
+      const target = targetUserId === viewer.id
+        ? { id: viewer.id, role: viewer.role }
+        : await prisma.user.findFirst({ where: { id: targetUserId, orgId }, select: { id: true, role: true } });
+      if (!target) return reply.status(404).send({ error: 'User not found' });
 
+      const scope = await resolvePersonalScope(target.id, orgId, target.role);
+      const nickIds = scope.nickIds;
+      const contactWhere: Prisma.ContactWhereInput = { orgId, mergedInto: null, ...personalContactWhere(scope) };
+      const apptWhere: Prisma.AppointmentWhereInput = { orgId, ...personalApptWhere(scope) };
       const { today, tomorrow } = vnDayRange();
       const monthStart = vnMonthStart();
+      const wonIds = await getWonStatusIds(orgId);
 
-      // KPI split theo privacy của nick owner. countFn nhận zaloAccountIds
-      // và trả count từ conversation/appointment theo các id đó.
-      const [unrepliedSplit, todayApptSplit, dormantSplit, contactsCount, closedThisMonth] =
-        await Promise.all([
-          // 📥 Chưa rep — luật chung với màn Tin nhắn (unreplied-filter.ts).
-          // CRM rule 2026-05-29: chỉ user 1-1, KHÔNG nhóm Zalo.
-          splitByPrivacy(viewer.orgId, targetUserId, async (zIds) =>
-            prisma.conversation.count({ where: unrepliedKpiWhere(viewer.orgId, zIds) }),
-          ),
-          // 📅 Hẹn hôm nay (Appointment.assignedUserId = target, hôm nay)
-          splitByPrivacy(viewer.orgId, targetUserId, async (zIds) => {
-            const _ = zIds; // appointment không có FK trực tiếp tới zaloAccount
-            return prisma.appointment.count({
-              where: {
-                orgId: viewer.orgId,
-                assignedUserId: targetUserId,
-                appointmentDate: { gte: today, lt: tomorrow },
-                status: 'scheduled',
-              },
-            });
-          }),
-          // 💤 KH đình trệ (conversation.lastMessageAt < 7 ngày, isReplied=true,
-          // không có msg mới — proxy: lastMessageAt < now-7d)
-          // CRM rule 2026-05-29: chỉ user 1-1, nhóm Zalo không phải KH cần chăm sóc.
-          splitByPrivacy(viewer.orgId, targetUserId, async (zIds) => {
-            const sevenDaysAgo = new Date(Date.now() - 7 * 86400000);
-            return prisma.conversation.count({
-              where: {
-                orgId: viewer.orgId,
-                zaloAccountId: { in: zIds },
-                threadType: 'user',
-                deletedAt: null,
-                lastMessageAt: { lt: sevenDaysAgo },
-                contactId: { not: null },
-              },
-            });
-          }),
-          // 🎯 KH của tôi (Contact.assignedUserId = target) — count đơn (không split,
-          // vì Contact không có FK zaloAccount; privacy chỉ áp Conversation/Friend)
-          prisma.contact.count({
-            where: { orgId: viewer.orgId, assignedUserId: targetUserId },
-          }),
-          // ✅ Chốt tháng (Contact.status='closed_won' hoặc tương đương — TODO map
-          // chính xác sau khi anh confirm pipeline status)
-          prisma.contact.count({
-            where: {
-              orgId: viewer.orgId,
-              assignedUserId: targetUserId,
-              status: { in: ['closed_won', 'chot', 'closed'] },
-              updatedAt: { gte: monthStart },
-            },
-          }),
-        ]);
-
-      // Prefetch nick của target (dùng cho cả tương tác hôm nay + quota nick bên dưới).
-      const quotaNicksPrefetch = await prisma.zaloAccount.findMany({
-        where: { orgId: viewer.orgId, ownerUserId: targetUserId, archivedAt: null },
-        select: { id: true, displayName: true, privacyMode: true },
+      const nicks = await prisma.zaloAccount.findMany({
+        where: { id: { in: nickIds } },
+        select: { id: true, displayName: true, privacyMode: true, ownerUserId: true },
       });
+      const privateIds = new Set(nicks.filter((n) => n.privacyMode === 'main').map((n) => n.id));
+      const sevenDaysAgo = new Date(Date.now() - 7 * DAY_MS);
 
-      // 🔭 Phiên theo dõi (CareSession) — REUSE model, RBAC theo ownerUserId.
-      // Dashboard v4 2026-06-11. active = đang theo dõi; replied = KH rep trong 24h;
-      // paused = luồng bám đuổi đang tạm dừng.
-      const dayAgo = new Date(Date.now() - 86400000);
-      const [sessActive, sessReplied, sessPaused, sessClosedMonth] = await Promise.all([
-        prisma.careSession.count({ where: { orgId: viewer.orgId, ownerUserId: targetUserId, state: 'active' } }),
-        prisma.careSession.count({ where: { orgId: viewer.orgId, ownerUserId: targetUserId, state: 'active', lastReplyAt: { gte: dayAgo } } }),
-        prisma.careSession.count({ where: { orgId: viewer.orgId, ownerUserId: targetUserId, state: 'active', pausedUntil: { gt: new Date() } } }),
-        prisma.careSession.count({ where: { orgId: viewer.orgId, ownerUserId: targetUserId, state: 'closed', closedAt: { gte: monthStart } } }),
+      const [
+        unrepliedRows, dormantRows, totalContacts, newContactsToday, closedThisMonth, todayAppointments,
+        sentToday, repliedToday, newFriendsToday,
+      ] = await Promise.all([
+        prisma.conversation.groupBy({ by: ['zaloAccountId'], where: unrepliedKpiWhere(orgId, nickIds), _count: true }),
+        // KH đình trệ: hội thoại 1-1 im > 7 ngày (nhóm Zalo không phải KH cần chăm — luật CRM 2026-05-29).
+        prisma.conversation.groupBy({
+          by: ['zaloAccountId'],
+          where: { orgId, zaloAccountId: { in: nickIds }, threadType: 'user', deletedAt: null, contactId: { not: null }, lastMessageAt: { lt: sevenDaysAgo } },
+          _count: true,
+        }),
+        prisma.contact.count({ where: contactWhere }),
+        prisma.contact.count({ where: { ...contactWhere, createdAt: { gte: today, lt: tomorrow } } }),
+        prisma.contact.count({
+          where: { orgId, mergedInto: null, statusId: { in: idsOrNone(wonIds) }, statusChangedAt: { gte: monthStart }, ...personalClosedByWhere(scope) },
+        }),
+        prisma.appointment.count({ where: { ...apptWhere, appointmentDate: { gte: today, lt: tomorrow }, status: 'scheduled' } }),
+        prisma.message.count({ where: { conversation: { zaloAccountId: { in: nickIds } }, senderType: 'self', isLocal: false, sentAt: { gte: today, lt: tomorrow } } }),
+        prisma.message.count({ where: { conversation: { zaloAccountId: { in: nickIds } }, senderType: 'contact', isLocal: false, sentAt: { gte: today, lt: tomorrow } } }),
+        prisma.friend.count({ where: { zaloAccountId: { in: nickIds }, becameFriendAt: { gte: today, lt: tomorrow } } }),
       ]);
 
-      // 📊 Điểm số KH (Lead/Tương tác/Ưu tiên) — trung bình + 3-bucket histogram.
-      // REUSE Contact.leadScore/engagementScore/priorityScore (scoring cron 02:30).
-      const scoreWhere = { orgId: viewer.orgId, assignedUserId: targetUserId };
-      const [scoreAvg, leadBucketsHi, leadBucketsMid, engBucketsHi, engBucketsMid, prioHigh] = await Promise.all([
-        prisma.contact.aggregate({ where: scoreWhere, _avg: { leadScore: true, engagementScore: true } }),
-        prisma.contact.count({ where: { ...scoreWhere, leadScore: { gte: 70 } } }),
-        prisma.contact.count({ where: { ...scoreWhere, leadScore: { gte: 40, lt: 70 } } }),
-        prisma.contact.count({ where: { ...scoreWhere, engagementScore: { gte: 70 } } }),
-        prisma.contact.count({ where: { ...scoreWhere, engagementScore: { gte: 40, lt: 70 } } }),
-        prisma.contact.count({ where: { ...scoreWhere, priorityScore: { gte: 70 } } }),
-      ]);
+      // 📊 Điểm số khách: "Ý định mua" = phần intent của điểm khách (aggregate_breakdown), TB trên
+      // khách đã được chấm ít nhất một lần; "Tương tác 28 ngày" = engagement_score; "Ưu tiên cao" ≥ 70.
+      const scopeSql = personalContactSql(scope);
+      const intentExpr = Prisma.sql`CASE WHEN jsonb_typeof(c.aggregate_breakdown->'intent') = 'number' THEN (c.aggregate_breakdown->>'intent')::numeric ELSE 0 END`;
+      const [scoreRow] = await prisma.$queryRaw<Array<{
+        intent_avg: number | null; intent_hi: number; intent_mid: number;
+        eng_avg: number | null; eng_hi: number; eng_mid: number; prio_hi: number;
+      }>>`
+        SELECT
+          AVG(${intentExpr}) FILTER (WHERE c.aggregate_score_updated_at IS NOT NULL)::float AS intent_avg,
+          COUNT(*) FILTER (WHERE ${intentExpr} >= 70)::int AS intent_hi,
+          COUNT(*) FILTER (WHERE ${intentExpr} >= 40 AND ${intentExpr} < 70)::int AS intent_mid,
+          AVG(c.engagement_score)::float AS eng_avg,
+          COUNT(*) FILTER (WHERE c.engagement_score >= 70)::int AS eng_hi,
+          COUNT(*) FILTER (WHERE c.engagement_score >= 40 AND c.engagement_score < 70)::int AS eng_mid,
+          COUNT(*) FILTER (WHERE c.priority_score >= 70)::int AS prio_hi
+        FROM contacts c
+        WHERE c.org_id = ${orgId} AND c.merged_into IS NULL AND ${scopeSql}
+      `;
 
-      // 🏷️ Trạng thái KH + 📈 Tương tác hôm nay (bạn mới / lead mới / tin gửi).
-      const ownedNickIds = quotaNicksPrefetch.map((n) => n.id);
-      const [statusGroups, msgSentToday, msgRepliedToday, friendsToday, leadsToday] = await Promise.all([
-        prisma.contact.groupBy({ by: ['status'], where: { orgId: viewer.orgId, assignedUserId: targetUserId }, _count: true }),
-        prisma.message.count({ where: { conversation: { zaloAccountId: { in: ownedNickIds } }, senderType: 'self', sentAt: { gte: today, lt: tomorrow } } }),
-        prisma.message.count({ where: { conversation: { zaloAccountId: { in: ownedNickIds } }, senderType: 'contact', sentAt: { gte: today, lt: tomorrow } } }),
-        prisma.friendshipAttempt.count({ where: { zaloAccountId: { in: ownedNickIds }, state: 'accepted', queuedAt: { gte: today, lt: tomorrow } } }),
-        prisma.contact.count({ where: { orgId: viewer.orgId, assignedUserId: targetUserId, createdAt: { gte: today, lt: tomorrow } } }),
+      // 🏷️ Trạng thái khách (status_id → bảng statuses).
+      const [statusGroups, statuses] = await Promise.all([
+        prisma.contact.groupBy({ by: ['statusId'], where: contactWhere, _count: true }),
+        prisma.status.findMany({ where: { orgId }, select: { id: true, name: true, color: true, order: true } }),
       ]);
+      const statusById = new Map(statuses.map((s) => [s.id, s]));
+      const statusBreakdown = statusGroups
+        .map((g) => {
+          const s = g.statusId ? statusById.get(g.statusId) : undefined;
+          return { statusId: g.statusId, name: s?.name ?? 'Chưa có trạng thái', color: s?.color ?? null, count: g._count };
+        })
+        .filter((s) => s.count > 0)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6);
 
-      // "Cần rep gấp": KH nhắn cuối mà sale chưa trả lời — CÙNG luật với thẻ KPI
-      // "Chưa rep" ở trên (unreplied-filter.ts). Sắp MỚI NHẤT trước (tin vừa tới = gấp nhất).
-      // 2026-08-11 (anh chốt): bỏ điều kiện unreadCount>0 của bản 2026-06-11 — unreadCount
-      // về 0 ngay khi sale MỞ hội thoại (mark-read), nên ca "đã đọc mà quên rep" (đúng ca
-      // cần nhắc nhất) bị lọt lưới và danh sách trống trong khi thẻ KPI báo có việc.
-      // 2026-06-11 (anh chốt, GIỮ NGUYÊN): GỒM CẢ nick RIÊNG TƯ nhưng nội dung tin TUÂN THỦ
-      // privacy (redact server-side qua canSeeConversationContent — không lộ tin nick main
-      // cho người ngoài). Trước đây chỉ lấy nick public.
-      const urgentNicks = await prisma.zaloAccount.findMany({
-        where: { orgId: viewer.orgId, ownerUserId: targetUserId, archivedAt: null },
-        select: { id: true },
-      });
+      // 🔖 Tag phổ biến của khách trong phạm vi.
+      const topTagRows = await prisma.$queryRaw<Array<{ tag: string; n: bigint }>>`
+        SELECT tag, COUNT(*)::bigint AS n
+        FROM contacts c, jsonb_array_elements_text(c.tags) AS tag
+        WHERE c.org_id = ${orgId} AND c.merged_into IS NULL AND ${scopeSql}
+          AND tag NOT LIKE 'auto:%' AND length(tag) >= 2
+        GROUP BY tag ORDER BY n DESC LIMIT 5
+      `;
+
+      // 🔥 Cần rep gấp — CÙNG luật với thẻ "Chưa rep" (unreplied-filter.ts), mới nhất trước.
       const urgentConvs = await prisma.conversation.findMany({
-        where: urgentConversationWhere(viewer.orgId, urgentNicks.map((n) => n.id)),
+        where: urgentConversationWhere(orgId, nickIds),
         select: {
           id: true,
           unreadCount: true,
           lastMessageAt: true,
-          contact: {
-            select: {
-              id: true,
-              fullName: true,
-              avatarUrl: true,
-              status: true,
-            },
-          },
+          contact: { select: { id: true, fullName: true, crmName: true, avatarUrl: true, statusId: true } },
           // privacyMode + ownerUserId BẮT BUỘC để canSeeConversationContent quyết đúng
           // (thiếu → coi như nick thường → LỘ tin nick main). Đừng bỏ.
           zaloAccount: { select: { id: true, displayName: true, privacyMode: true, ownerUserId: true } },
-          // Tin nhắn cuối cho preview (rẻ với take:5). Cùng orderBy như màn chat.
           messages: {
             take: 1,
             orderBy: [{ zaloMsgIdNum: { sort: 'desc', nulls: 'last' } }, { sentAt: 'desc' }],
             select: { content: true, contentType: true, senderType: true, isDeleted: true },
           },
         },
-        orderBy: { lastMessageAt: 'desc' }, // mới nhất trước → tin vừa tới, chưa đọc = gấp nhất
+        orderBy: { lastMessageAt: 'desc' },
         take: 5,
       });
-
-      // Privacy context — tái dùng cơ chế đã audit (chat-routes). Quyết blur theo
-      // ownerUserId của nick vs viewer (KHÔNG theo targetUserId) → manager xem-hộ nick
-      // riêng tư của NV tự động bị blur. buildPrivacyContext đọc priv_session cookie.
+      // Quyết blur theo chủ nick vs NGƯỜI XEM (không theo target) → manager xem-hộ nick riêng tư bị blur.
       const { buildPrivacyContext, canSeeConversationContent, PRIVACY_BLUR_TOKEN } = await import('../privacy/redact.js');
-      const urgentPrivacyCtx = await buildPrivacyContext(request);
+      const privacyCtx = await buildPrivacyContext(request);
 
-      // Today appointments (no privacy split — appointment không gắn nick)
-      const todayAppts = await prisma.appointment.findMany({
-        where: {
-          orgId: viewer.orgId,
-          assignedUserId: targetUserId,
-          appointmentDate: { gte: today, lt: tomorrow },
-          status: 'scheduled',
-        },
-        select: {
-          id: true,
-          title: true,
-          appointmentDate: true,
-          appointmentTime: true,
-          location: true,
-          contact: { select: { id: true, fullName: true } },
-        },
-        orderBy: { appointmentDate: 'asc' },
-        take: 5,
-      });
-
-      // 🔔 Nhắc nhở — hẹn QUÁ HẠN + hẹn NGÀY MAI + 🎂 sinh nhật hôm nay.
-      // (hẹn hôm nay đã có ở todayAppts). Tất cả theo assignedUserId = target.
-      const dayAfter = new Date(tomorrow.getTime() + 86400000);
-      const [overdueAppts, tomorrowAppts, birthdayRows] = await Promise.all([
-        prisma.appointment.findMany({
-          where: { orgId: viewer.orgId, assignedUserId: targetUserId, status: 'scheduled', appointmentDate: { lt: today } },
-          select: { id: true, title: true, appointmentDate: true, appointmentTime: true, location: true, contact: { select: { id: true, fullName: true } } },
-          orderBy: { appointmentDate: 'desc' }, take: 5,
-        }),
-        prisma.appointment.findMany({
-          where: { orgId: viewer.orgId, assignedUserId: targetUserId, status: 'scheduled', appointmentDate: { gte: tomorrow, lt: dayAfter } },
-          select: { id: true, title: true, appointmentDate: true, appointmentTime: true, location: true, contact: { select: { id: true, fullName: true } } },
-          orderBy: { appointmentDate: 'asc' }, take: 5,
-        }),
-        // 🎂 Sinh nhật hôm nay — so MM-DD (bỏ năm) theo org TZ. REUSE Contact.birthDate.
-        prisma.$queryRaw<Array<{ id: string; full_name: string | null }>>`
-          SELECT id, full_name FROM contacts
-          WHERE org_id = ${viewer.orgId} AND assigned_user_id = ${targetUserId}
-            AND birth_date IS NOT NULL
-            AND to_char(birth_date, 'MM-DD') = to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh'), 'MM-DD')
+      // 🔔 Nhắc nhở — hẹn quá hạn / hôm nay / ngày mai + 🎂 sinh nhật hôm nay (giờ VN).
+      const dayAfter = new Date(tomorrow.getTime() + DAY_MS);
+      const [overdueAppts, todayAppts, tomorrowAppts, birthdayRows] = await Promise.all([
+        prisma.appointment.findMany({ where: { ...apptWhere, status: 'scheduled', appointmentDate: { lt: today } }, select: APPT_SELECT, orderBy: { appointmentDate: 'desc' }, take: 5 }),
+        prisma.appointment.findMany({ where: { ...apptWhere, status: 'scheduled', appointmentDate: { gte: today, lt: tomorrow } }, select: APPT_SELECT, orderBy: { appointmentDate: 'asc' }, take: 5 }),
+        prisma.appointment.findMany({ where: { ...apptWhere, status: 'scheduled', appointmentDate: { gte: tomorrow, lt: dayAfter } }, select: APPT_SELECT, orderBy: { appointmentDate: 'asc' }, take: 5 }),
+        prisma.$queryRaw<Array<{ id: string; name: string | null }>>`
+          SELECT c.id, COALESCE(c.crm_name, c.full_name) AS name FROM contacts c
+          WHERE c.org_id = ${orgId} AND c.merged_into IS NULL AND ${scopeSql}
+            AND c.birth_date IS NOT NULL
+            AND to_char(c.birth_date, 'MM-DD') = to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh'), 'MM-DD')
           LIMIT 5
         `,
       ]);
 
-      // 🔖 Tag phổ biến — top 5 tag CRM trên Contact của target (Contact.tags = Json array).
-      const topTagRows = await prisma.$queryRaw<Array<{ tag: string; n: bigint }>>`
-        SELECT tag, COUNT(*)::bigint AS n
-        FROM contacts c, jsonb_array_elements_text(c.tags) AS tag
-        WHERE c.org_id = ${viewer.orgId} AND c.assigned_user_id = ${targetUserId}
-          AND tag NOT LIKE 'auto:%' AND length(tag) >= 2
-        GROUP BY tag ORDER BY n DESC LIMIT 5
-      `;
-
-      // Quota nick — count msg today + friend req today per nick (public only).
-      // Tái dùng quotaNicksPrefetch (đã query ở trên) — tránh query nick 2 lần.
-      const quotaData = await Promise.all(
-        quotaNicksPrefetch.map(async (n) => {
-          if (n.privacyMode === 'main') {
-            return {
-              id: n.id,
-              displayName: 'Nick riêng tư',
-              isPrivate: true,
-              messagesToday: null,
-              friendsToday: null,
-            };
-          }
-          const [msgs, friends] = await Promise.all([
-            prisma.message.count({
-              where: {
-                conversation: { zaloAccountId: n.id },
-                senderType: 'self',
-                sentAt: { gte: today, lt: tomorrow },
-              },
-            }),
-            prisma.friendshipAttempt.count({
-              where: {
-                zaloAccountId: n.id,
-                queuedAt: { gte: today, lt: tomorrow },
-              },
-            }),
-          ]);
-          return {
-            id: n.id,
-            displayName: n.displayName,
-            isPrivate: false,
-            messagesToday: msgs,
-            friendsToday: friends,
-          };
-        }),
-      );
-
-      // Map appointment → reminder item (dùng chung shape).
-      const apptItem = (a: { id: string; title: string | null; appointmentDate: Date; appointmentTime: string | null; location: string | null; contact: { id: string; fullName: string | null } | null }) => ({
-        id: a.id, title: a.title, appointmentDate: a.appointmentDate, appointmentTime: a.appointmentTime,
-        location: a.location, contactId: a.contact?.id, contactName: a.contact?.fullName,
-      });
+      // ⚡ Quota gửi tin hôm nay (trần thật từ Cài đặt → Giới hạn SDK, nhóm 'message').
+      // Nick riêng tư của NGƯỜI KHÁC → che tên + số như trước.
+      const quotaAll = await Promise.all(nicks.map(async (n) => {
+        const masked = n.privacyMode === 'main' && n.ownerUserId !== viewer.id;
+        if (masked) return { id: n.id, displayName: 'Nick riêng tư', isPrivate: true, sentToday: null as number | null, cap: null as number | null };
+        const [used, limit] = await Promise.all([
+          zaloRateLimiter.getDailyCount(n.id, 'message'),
+          getEffectiveLimit(n.id, 'message'),
+        ]);
+        return { id: n.id, displayName: n.displayName, isPrivate: n.privacyMode === 'main', sentToday: used, cap: limit.daily };
+      }));
+      const quotaNicks = quotaAll
+        .sort((a, b) => (b.sentToday ?? -1) - (a.sentToday ?? -1))
+        .slice(0, QUOTA_NICK_LIMIT);
 
       return {
         targetUserId,
         isViewingSelf: targetUserId === viewer.id,
+        scope: { nickAll: scope.nickAll, contactAll: scope.contactAll, nickCount: nickIds.length },
         kpi: {
-          unreplied: unrepliedSplit,
-          todayAppointments: todayApptSplit,
-          dormantContacts: dormantSplit,
-          totalContacts: contactsCount,
+          unreplied: splitByNick(unrepliedRows, privateIds),
+          todayAppointments,
+          dormantContacts: splitByNick(dormantRows, privateIds),
+          totalContacts,
+          newContactsToday,
           closedThisMonth,
-          // 🔭 Phiên theo dõi đang mở (KPI mới)
-          followSessions: sessActive,
-        },
-        // 🔭 Phiên theo dõi — ministats
-        sessions: {
-          active: sessActive,
-          replied: sessReplied,
-          paused: sessPaused,
-          closedThisMonth: sessClosedMonth,
-        },
-        // 🔔 Nhắc nhở — gộp 4 nhóm
-        reminders: {
-          overdue: overdueAppts.map(apptItem),
-          today: todayAppts.map(apptItem),
-          tomorrow: tomorrowAppts.map(apptItem),
-          birthdays: birthdayRows.map((b) => ({ id: b.id, contactName: b.full_name ?? 'Không tên' })),
-        },
-        // 📊 Điểm số KH
-        scores: {
-          leadAvg: Math.round(scoreAvg._avg.leadScore ?? 0),
-          engagementAvg: Math.round(scoreAvg._avg.engagementScore ?? 0),
-          priorityHigh: prioHigh,
-          leadHi: leadBucketsHi, leadMid: leadBucketsMid,
-          engHi: engBucketsHi, engMid: engBucketsMid,
-        },
-        // 🏷️ Trạng thái KH
-        statusBreakdown: statusGroups.map((g) => ({ status: g.status ?? 'khac', count: g._count })),
-        // 🔖 Tag phổ biến
-        topTags: topTagRows.map((t) => ({ tag: t.tag, count: Number(t.n) })),
-        // 📈 Tương tác hôm nay
-        interactionToday: {
-          sent: msgSentToday,
-          replied: msgRepliedToday,
-          // Cap 100%: KH có thể nhắn nhiều hơn số tin mình gửi (replied > sent) → vẫn 100%.
-          replyRate: msgSentToday > 0 ? Math.min(100, Math.round((msgRepliedToday / msgSentToday) * 100)) : 0,
-          newFriends: friendsToday,
-          newLeads: leadsToday,
         },
         urgent: urgentConvs.map((c) => {
-          const canSee = canSeeConversationContent(c as { zaloAccount: { privacyMode: string; ownerUserId: string } }, urgentPrivacyCtx);
+          const canSee = canSeeConversationContent(c as { zaloAccount: { privacyMode: string; ownerUserId: string } }, privacyCtx);
           const m = c.messages[0];
-          // Preview: tin thu hồi → nhãn riêng; còn lại = content (cắt 60). Nick riêng tư +
-          // người ngoài → BLUR_TOKEN (FE blur). KHÔNG lộ nội dung nick main.
           let preview = '';
           if (m) {
             if (m.isDeleted) preview = 'Tin nhắn đã thu hồi';
@@ -422,31 +287,49 @@ export async function dashboardActionHubRoutes(app: FastifyInstance): Promise<vo
             else if (m.contentType && m.contentType !== 'text') preview = `[${m.contentType}]`;
             else preview = (m.content ?? '').slice(0, 60);
           }
+          const st = c.contact?.statusId ? statusById.get(c.contact.statusId) : undefined;
           return {
             conversationId: c.id,
             contactId: c.contact?.id,
-            contactName: c.contact?.fullName ?? 'Không tên',
+            contactName: c.contact?.crmName || c.contact?.fullName || 'Không tên',
             contactAvatar: c.contact?.avatarUrl,
-            unreadCount: c.unreadCount,                  // metadata — không blur
-            lastMessageAt: c.lastMessageAt,              // metadata — không blur
+            unreadCount: c.unreadCount,
+            lastMessageAt: c.lastMessageAt,
             nickName: c.zaloAccount.displayName,
-            status: c.contact?.status,
-            // 2026-06-11 — preview tin (đã redact) + cờ blur + cờ nick riêng tư
+            statusName: st?.name ?? null,
+            statusColor: st?.color ?? null,
             messagePreview: preview,
             redacted: !canSee && !!m && !m.isDeleted,
             isPrivateNick: c.zaloAccount.privacyMode === 'main',
           };
         }),
-        appointments: todayAppts.map((a) => ({
-          id: a.id,
-          title: a.title,
-          appointmentDate: a.appointmentDate,
-          appointmentTime: a.appointmentTime,
-          location: a.location,
-          contactId: a.contact?.id,
-          contactName: a.contact?.fullName,
-        })),
-        quotaNicks: quotaData,
+        reminders: {
+          overdue: overdueAppts.map(apptItem),
+          today: todayAppts.map(apptItem),
+          tomorrow: tomorrowAppts.map(apptItem),
+          birthdays: birthdayRows.map((b) => ({ id: b.id, contactName: b.name ?? 'Không tên' })),
+        },
+        quotaNicks,
+        quotaNickTotal: nicks.length,
+        scores: {
+          intentAvg: Math.round(scoreRow?.intent_avg ?? 0),
+          intentHi: scoreRow?.intent_hi ?? 0,
+          intentMid: scoreRow?.intent_mid ?? 0,
+          engagementAvg: Math.round(scoreRow?.eng_avg ?? 0),
+          engHi: scoreRow?.eng_hi ?? 0,
+          engMid: scoreRow?.eng_mid ?? 0,
+          priorityHigh: scoreRow?.prio_hi ?? 0,
+        },
+        statusBreakdown,
+        topTags: topTagRows.map((t) => ({ tag: t.tag, count: Number(t.n) })),
+        interactionToday: {
+          sent: sentToday,
+          replied: repliedToday,
+          // Cap 100%: KH có thể nhắn nhiều hơn số tin mình gửi.
+          replyRate: sentToday > 0 ? Math.min(100, Math.round((repliedToday / sentToday) * 100)) : 0,
+          newFriends: newFriendsToday,
+          newContacts: newContactsToday,
+        },
       };
     } catch (err) {
       logger.error('[dashboard-action-hub] /me error:', err);
@@ -454,203 +337,127 @@ export async function dashboardActionHubRoutes(app: FastifyInstance): Promise<vo
     }
   });
 
-  // ─── GET /dashboard/team ──────────────────────────────────────────────
-  // Section 2: "Quản lý team". Trưởng phòng/admin only. ?deptIds=A,B
-  // multi-select (admin) hoặc subtree (trưởng phòng).
-  app.get('/api/v1/dashboard/action-hub/team', async (
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) => {
+  // ─── GET /dashboard/action-hub/team — "Quản lý team" ─────────────────────
+  // Quyền: owner/admin, grant contact.view_all, trưởng/phó phòng (cây phòng ban). Trước đây chỉ
+  // nhận view_all nên trưởng phòng thường thấy tab trống dù tab vẫn hiện.
+  app.get('/api/v1/dashboard/action-hub/team', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const viewer = request.user!;
-      const query = request.query as { deptIds?: string };
-
-      // Required grant: contact.view_all (CEO/Trưởng phòng/Admin/Marketing có)
-      const canViewTeam = await userHasGrant(viewer.id, 'contact', 'view_all').catch(() => false);
-      const isAdminLike = viewer.role === 'owner' || viewer.role === 'admin';
-      if (!canViewTeam && !isAdminLike) {
-        return reply.status(403).send({
-          error: 'Section "Quản lý team" yêu cầu quyền view_all trên contact',
-          code: 'DASHBOARD_TEAM_FORBIDDEN',
-        });
+      const orgId = viewer.orgId;
+      const scope = await resolveStaffScope(viewer);
+      if (!scope) {
+        return reply.status(403).send({ error: 'Tab "Quản lý team" dành cho trưởng phòng / quản lý', code: 'DASHBOARD_TEAM_FORBIDDEN' });
       }
-
-      // Resolve scope: visible users = self + dept subtree members
-      const scope = await getOwnerScope({
-        userId: viewer.id,
-        orgId: viewer.orgId,
-        legacyRole: viewer.role,
-        resource: 'contact',
-      });
-
-      // Filter by deptIds nếu admin pass — kiểm tra mỗi dept ∈ allowed scope
-      let visibleUserIds: string[];
-      if (scope.canViewAll) {
-        if (query.deptIds) {
-          const deptIds = query.deptIds.split(',').filter(Boolean);
-          const members = await prisma.departmentMember.findMany({
-            where: { department: { orgId: viewer.orgId, id: { in: deptIds } } },
-            select: { userId: true },
-          });
-          visibleUserIds = members.map((m) => m.userId);
-        } else {
-          // canViewAll + no deptIds → all users in org
-          const allUsers = await prisma.user.findMany({
-            where: { orgId: viewer.orgId },
-            select: { id: true },
-          });
-          visibleUserIds = allUsers.map((u) => u.id);
-        }
-      } else {
-        visibleUserIds = scope.visibleUserIds;
-      }
-
       const { today, tomorrow } = vnDayRange();
-      const weekAgo = new Date(today.getTime() - 7 * 86400000);
+      const weekStart = new Date(today.getTime() - 6 * DAY_MS); // 7 ngày gần nhất, tính cả hôm nay
+      const wonIds = await getWonStatusIds(orgId);
 
-      // Per-user breakdown — bảng team table
-      const usersInScope = await prisma.user.findMany({
-        where: { id: { in: visibleUserIds }, orgId: viewer.orgId },
+      const users = await prisma.user.findMany({
+        where: { orgId, isActive: true, ...staffUserWhere(scope) },
         select: {
-          id: true,
-          fullName: true,
-          email: true,
-          avatarUrl: true,
-          // Avatar nick Zalo làm fallback nếu user chưa có ảnh hồ sơ — "avatar đúng nick & sale".
-          zaloAccounts: {
-            where: { archivedAt: null },
-            select: { avatarUrl: true },
-            orderBy: { lastConnectedAt: { sort: 'desc', nulls: 'last' } },
-            take: 1,
-          },
-          departmentMember: {
-            select: {
-              deptRole: true,
-              department: { select: { id: true, name: true } },
-            },
-          },
+          id: true, fullName: true, email: true, avatarUrl: true,
+          // Avatar nick Zalo làm fallback nếu user chưa có ảnh hồ sơ.
+          zaloAccounts: { where: { archivedAt: null }, select: { avatarUrl: true }, orderBy: { lastConnectedAt: { sort: 'desc', nulls: 'last' } }, take: 1 },
+          departmentMember: { select: { deptRole: true, department: { select: { id: true, name: true } } } },
         },
       });
-
-      const perUser = await Promise.all(
-        usersInScope.map(async (u) => {
-          const [unrepliedSplit, apptSplit, contactsCount, closedWeek] = await Promise.all([
-            // CRM rule 2026-05-29: chỉ user 1-1, bỏ nhóm. Luật "chưa rep" dùng chung.
-            splitByPrivacy(viewer.orgId, u.id, async (zIds) =>
-              prisma.conversation.count({ where: unrepliedKpiWhere(viewer.orgId, zIds) }),
-            ),
-            splitByPrivacy(viewer.orgId, u.id, async () =>
-              prisma.appointment.count({
-                where: {
-                  orgId: viewer.orgId,
-                  assignedUserId: u.id,
-                  appointmentDate: { gte: today, lt: tomorrow },
-                  status: 'scheduled',
-                },
-              }),
-            ),
-            prisma.contact.count({
-              where: { orgId: viewer.orgId, assignedUserId: u.id },
-            }),
-            prisma.contact.count({
-              where: {
-                orgId: viewer.orgId,
-                assignedUserId: u.id,
-                status: { in: ['closed_won', 'chot', 'closed'] },
-                updatedAt: { gte: weekAgo },
-              },
-            }),
-          ]);
-
-          // Has private nick? (2026-06-10: bỏ nick đã xóa mềm)
-          const privateCount = await prisma.zaloAccount.count({
-            where: { orgId: viewer.orgId, ownerUserId: u.id, privacyMode: 'main', archivedAt: null },
-          });
-
-          return {
-            userId: u.id,
-            fullName: u.fullName,
-            email: u.email,
-            avatarUrl: u.avatarUrl ?? u.zaloAccounts[0]?.avatarUrl ?? null,
-            departmentName: u.departmentMember?.department.name ?? null,
-            deptRole: u.departmentMember?.deptRole ?? null,
-            hasPrivateNick: privateCount > 0,
-            privateNickCount: privateCount,
-            unreplied: unrepliedSplit,
-            todayAppointments: apptSplit,
-            totalContacts: contactsCount,
-            closedThisWeek: closedWeek,
-          };
-        }),
-      );
-
-      // Aggregate KPI team — sum tất cả perUser
-      const teamKpi = perUser.reduce(
-        (acc, u) => ({
-          unreplied: {
-            public: acc.unreplied.public + u.unreplied.public,
-            private: acc.unreplied.private + u.unreplied.private,
-          },
-          todayAppointments: {
-            public: acc.todayAppointments.public + u.todayAppointments.public,
-            private: acc.todayAppointments.private + u.todayAppointments.private,
-          },
-          totalContacts: acc.totalContacts + u.totalContacts,
-          closedThisWeek: acc.closedThisWeek + u.closedThisWeek,
-        }),
-        {
-          unreplied: { public: 0, private: 0 },
-          todayAppointments: { public: 0, private: 0 },
-          totalContacts: 0,
-          closedThisWeek: 0,
-        },
-      );
-
-      // Top performer
-      const topUser = [...perUser].sort((a, b) => b.closedThisWeek - a.closedThisWeek)[0];
-
-      // 🔭 Phiên theo dõi team + 📈 hiệu suất phản hồi team + 🎁 lead pool team.
-      // Dashboard v4 2026-06-11 — REUSE careSession + message + contact theo visibleUserIds.
+      const userIds = users.map((u) => u.id);
       const teamNicks = await prisma.zaloAccount.findMany({
-        where: { orgId: viewer.orgId, ownerUserId: { in: visibleUserIds }, archivedAt: null },
-        select: { id: true },
+        where: { orgId, archivedAt: null, ownerUserId: { in: userIds } },
+        select: { id: true, ownerUserId: true, privacyMode: true },
       });
       const teamNickIds = teamNicks.map((n) => n.id);
-      const [sessTeamActive, sessTeamReplied, teamSent, teamReplied, leadPending, leadClaimedToday, leadForgotten] =
-        await Promise.all([
-          prisma.careSession.count({ where: { orgId: viewer.orgId, ownerUserId: { in: visibleUserIds }, state: 'active' } }),
-          prisma.careSession.count({ where: { orgId: viewer.orgId, ownerUserId: { in: visibleUserIds }, state: 'active', lastReplyAt: { gte: new Date(Date.now() - 86400000) } } }),
-          prisma.message.count({ where: { conversation: { zaloAccountId: { in: teamNickIds } }, senderType: 'self', sentAt: { gte: today, lt: tomorrow } } }),
-          prisma.message.count({ where: { conversation: { zaloAccountId: { in: teamNickIds } }, senderType: 'contact', sentAt: { gte: today, lt: tomorrow } } }),
-          // Lead Pool — KH chưa giao (assignedUserId null) trong org. Đếm nhẹ.
-          prisma.contact.count({ where: { orgId: viewer.orgId, assignedUserId: null } }),
-          // Nhận hôm nay = KH được giao cho team + tạo hôm nay (lead mới về tay team).
-          prisma.contact.count({ where: { orgId: viewer.orgId, assignedUserId: { in: visibleUserIds }, createdAt: { gte: today, lt: tomorrow } } }),
-          // KH bị bỏ quên: idle > 30 ngày (lastMessageAt cũ) trong scope.
-          prisma.conversation.count({ where: { orgId: viewer.orgId, zaloAccountId: { in: teamNickIds }, threadType: 'user', deletedAt: null, lastMessageAt: { lt: new Date(Date.now() - 30 * 86400000) }, contactId: { not: null } } }),
-        ]);
+      const nickOwner = new Map(teamNicks.map((n) => [n.id, n.ownerUserId]));
+      const privateIds = new Set(teamNicks.filter((n) => n.privacyMode === 'main').map((n) => n.id));
+
+      const [unrepliedRows, apptRows, contactRows, closedRows, teamTotalContacts, teamClosedWeek, teamAppts, sent, replied, forgotten] = await Promise.all([
+        prisma.conversation.groupBy({ by: ['zaloAccountId'], where: unrepliedKpiWhere(orgId, teamNickIds), _count: true }),
+        prisma.appointment.groupBy({
+          by: ['assignedUserId'],
+          where: { orgId, assignedUserId: { in: userIds }, appointmentDate: { gte: today, lt: tomorrow }, status: 'scheduled' },
+          _count: true,
+        }),
+        prisma.contactAccess.groupBy({ by: ['userId'], where: { orgId, userId: { in: userIds }, contact: { mergedInto: null } }, _count: true }),
+        prisma.contact.groupBy({
+          by: ['statusChangedByUserId'],
+          where: { orgId, mergedInto: null, statusId: { in: idsOrNone(wonIds) }, statusChangedAt: { gte: weekStart }, statusChangedByUserId: { in: userIds } },
+          _count: true,
+        }),
+        // Tổng của team: đếm KHÁCH KHÁC NHAU (khách chia cho hai người chỉ tính một lần).
+        prisma.contact.count({ where: { orgId, mergedInto: null, ...staffContactWhere(scope) } }),
+        prisma.contact.count({
+          where: {
+            orgId, mergedInto: null, statusId: { in: idsOrNone(wonIds) }, statusChangedAt: { gte: weekStart },
+            ...(scope.all ? {} : { statusChangedByUserId: { in: userIds } }),
+          },
+        }),
+        prisma.appointment.count({ where: { orgId, ...staffApptWhere(scope), appointmentDate: { gte: today, lt: tomorrow }, status: 'scheduled' } }),
+        prisma.message.count({ where: { conversation: { zaloAccountId: { in: teamNickIds } }, senderType: 'self', isLocal: false, sentAt: { gte: today, lt: tomorrow } } }),
+        prisma.message.count({ where: { conversation: { zaloAccountId: { in: teamNickIds } }, senderType: 'contact', isLocal: false, sentAt: { gte: today, lt: tomorrow } } }),
+        // KH bị bỏ quên: hội thoại 1-1 im > 30 ngày trên nick của team.
+        prisma.conversation.count({
+          where: { orgId, zaloAccountId: { in: teamNickIds }, threadType: 'user', deletedAt: null, contactId: { not: null }, lastMessageAt: { lt: new Date(Date.now() - 30 * DAY_MS) } },
+        }),
+      ]);
+
+      const unrepliedByUser = new Map<string, PrivacySplit>();
+      for (const r of unrepliedRows) {
+        const owner = nickOwner.get(r.zaloAccountId);
+        if (!owner) continue;
+        const cur = unrepliedByUser.get(owner) ?? { public: 0, private: 0 };
+        if (privateIds.has(r.zaloAccountId)) cur.private += r._count;
+        else cur.public += r._count;
+        unrepliedByUser.set(owner, cur);
+      }
+      const apptByUser = new Map(apptRows.map((r) => [r.assignedUserId, r._count]));
+      const contactsByUser = new Map(contactRows.map((r) => [r.userId, r._count]));
+      const closedByUser = new Map(closedRows.map((r) => [r.statusChangedByUserId, r._count]));
+      const privateCountByUser = new Map<string, number>();
+      for (const n of teamNicks) {
+        if (n.privacyMode === 'main' && n.ownerUserId) privateCountByUser.set(n.ownerUserId, (privateCountByUser.get(n.ownerUserId) ?? 0) + 1);
+      }
+      const nickOwnerIds = new Set(teamNicks.map((n) => n.ownerUserId).filter(Boolean));
+
+      const perUser = users.map((u) => {
+        const privateNickCount = privateCountByUser.get(u.id) ?? 0;
+        return {
+          userId: u.id,
+          fullName: u.fullName,
+          email: u.email,
+          avatarUrl: u.avatarUrl ?? u.zaloAccounts[0]?.avatarUrl ?? null,
+          departmentName: u.departmentMember?.department.name ?? null,
+          deptRole: u.departmentMember?.deptRole ?? null,
+          hasPrivateNick: privateNickCount > 0,
+          privateNickCount,
+          unreplied: unrepliedByUser.get(u.id) ?? { public: 0, private: 0 },
+          todayAppointments: apptByUser.get(u.id) ?? 0,
+          totalContacts: contactsByUser.get(u.id) ?? 0,
+          closedThisWeek: closedByUser.get(u.id) ?? 0,
+        };
+      })
+        // Ẩn người không giữ nick nào và không có số liệu (vd chủ/admin chỉ quản lý) — chỉ là dòng 0.
+        .filter((u) => nickOwnerIds.has(u.userId) || u.totalContacts > 0 || u.todayAppointments > 0 || u.closedThisWeek > 0)
+        .sort((a, b) => b.closedThisWeek - a.closedThisWeek || b.totalContacts - a.totalContacts);
+
+      const teamUnreplied = splitByNick(unrepliedRows, privateIds);
+      const top = perUser[0] && perUser[0].closedThisWeek > 0 ? perUser[0] : null;
 
       return {
-        scope: {
-          canViewAll: scope.canViewAll,
-          deptIds: query.deptIds?.split(',') ?? [],
-          userCount: usersInScope.length,
+        scope: { all: scope.all, userCount: users.length },
+        teamKpi: {
+          unreplied: teamUnreplied,
+          todayAppointments: teamAppts,
+          totalContacts: teamTotalContacts,
+          closedThisWeek: teamClosedWeek,
         },
-        teamKpi,
-        topUser: topUser
-          ? { userId: topUser.userId, fullName: topUser.fullName, closedThisWeek: topUser.closedThisWeek }
-          : null,
-        perUser: perUser.sort((a, b) => b.closedThisWeek - a.closedThisWeek),
-        // 🔭 Phiên theo dõi team (KPI mới)
-        followSessions: { active: sessTeamActive, replied: sessTeamReplied },
-        // 📈 Hiệu suất phản hồi team
+        topUser: top ? { userId: top.userId, fullName: top.fullName, closedThisWeek: top.closedThisWeek } : null,
+        perUser,
         responsePerf: {
-          sent: teamSent,
-          replied: teamReplied,
-          replyRate: teamSent > 0 ? Math.min(100, Math.round((teamReplied / teamSent) * 100)) : 0,
+          sent,
+          replied,
+          replyRate: sent > 0 ? Math.min(100, Math.round((replied / sent) * 100)) : 0,
+          forgotten,
         },
-        // 🎁 Lead Pool team
-        leadPool: { pending: leadPending, claimedToday: leadClaimedToday, forgotten: leadForgotten },
       };
     } catch (err) {
       logger.error('[dashboard-action-hub] /team error:', err);
@@ -658,149 +465,74 @@ export async function dashboardActionHubRoutes(app: FastifyInstance): Promise<vo
     }
   });
 
-  // ─── GET /dashboard/system ────────────────────────────────────────────
-  // Section 3: "Quản lý hệ thống". Admin only.
-  app.get('/api/v1/dashboard/action-hub/system', async (
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) => {
+  // ─── GET /dashboard/action-hub/system — "Quản lý hệ thống" (owner/admin) ──
+  app.get('/api/v1/dashboard/action-hub/system', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const viewer = request.user!;
-      const isAdminLike = viewer.role === 'owner' || viewer.role === 'admin';
-      if (!isAdminLike) {
-        return reply.status(403).send({
-          error: 'Section "Quản lý hệ thống" chỉ dành cho admin/owner',
-          code: 'DASHBOARD_SYSTEM_FORBIDDEN',
-        });
+      const orgId = viewer.orgId;
+      if (viewer.role !== 'owner' && viewer.role !== 'admin') {
+        return reply.status(403).send({ error: 'Section "Quản lý hệ thống" chỉ dành cho admin/owner', code: 'DASHBOARD_SYSTEM_FORBIDDEN' });
       }
-
       const { today, tomorrow } = vnDayRange();
       const monthStart = vnMonthStart();
+      const wonIds = await getWonStatusIds(orgId);
 
-      // Nick health 50 nick
-      const [nicksHealthy, nicksOverlimit, nicksBanned, nicksOffline, nicksPrivate, totalNicks] =
-        await Promise.all([
-          // 2026-06-10: nick health KPI bỏ nick đã xóa mềm (archivedAt).
-          prisma.zaloAccount.count({ where: { orgId: viewer.orgId, status: 'connected', archivedAt: null } }),
-          // overlimit: TODO — chưa có flag, tạm 0
-          Promise.resolve(0),
-          prisma.zaloAccount.count({ where: { orgId: viewer.orgId, status: 'banned', archivedAt: null } }),
-          prisma.zaloAccount.count({ where: { orgId: viewer.orgId, status: 'disconnected', archivedAt: null } }),
-          prisma.zaloAccount.count({ where: { orgId: viewer.orgId, privacyMode: 'main', archivedAt: null } }),
-          prisma.zaloAccount.count({ where: { orgId: viewer.orgId, archivedAt: null } }),
+      // Sức khoẻ nick — trạng thái SỐNG của pool như trang quản lý nick (/zalo-accounts/stats).
+      const nicks = await prisma.zaloAccount.findMany({ where: { orgId, archivedAt: null }, select: { id: true, privacyMode: true } });
+      let healthy = 0;
+      for (const n of nicks) if (zaloPool.getStatus(n.id) === 'connected') healthy++;
+      const nickHealth = {
+        healthy,
+        needRelogin: nicks.length - healthy,
+        private: nicks.filter((n) => n.privacyMode === 'main').length,
+      };
+
+      const [totalContacts, newContactsThisMonth, statusGroups, statuses, depts, unassignedUsers] = await Promise.all([
+        prisma.contact.count({ where: { orgId, mergedInto: null } }),
+        prisma.contact.count({ where: { orgId, mergedInto: null, createdAt: { gte: monthStart } } }),
+        prisma.contact.groupBy({ by: ['statusId'], where: { orgId, mergedInto: null, statusId: { not: null } }, _count: true }),
+        prisma.status.findMany({ where: { orgId }, orderBy: { order: 'asc' }, select: { id: true, name: true, color: true } }),
+        prisma.department.findMany({ where: { orgId }, select: { id: true, name: true, members: { select: { userId: true } } } }),
+        prisma.user.findMany({ where: { orgId, isActive: true, departmentMember: { is: null } }, select: { id: true } }),
+      ]);
+
+      const groups: Array<{ departmentId: string | null; departmentName: string; memberIds: string[] }> = depts.map((d) => ({
+        departmentId: d.id, departmentName: d.name, memberIds: d.members.map((m) => m.userId),
+      }));
+      if (unassignedUsers.length > 0) {
+        groups.push({ departmentId: null, departmentName: 'Chưa phân phòng', memberIds: unassignedUsers.map((u) => u.id) });
+      }
+      const deptRanking = await Promise.all(groups.map(async (g) => {
+        if (g.memberIds.length === 0) {
+          return { departmentId: g.departmentId, departmentName: g.departmentName, memberCount: 0, newContactsThisMonth: 0, closedThisMonth: 0 };
+        }
+        const [newC, closed] = await Promise.all([
+          prisma.contact.count({ where: { orgId, mergedInto: null, createdAt: { gte: monthStart }, contactAccess: { some: { userId: { in: g.memberIds } } } } }),
+          prisma.contact.count({ where: { orgId, mergedInto: null, statusId: { in: idsOrNone(wonIds) }, statusChangedAt: { gte: monthStart }, statusChangedByUserId: { in: g.memberIds } } }),
         ]);
+        return { departmentId: g.departmentId, departmentName: g.departmentName, memberCount: g.memberIds.length, newContactsThisMonth: newC, closedThisMonth: closed };
+      }));
 
-      // Department ranking — chốt tháng + DT (DT chưa có schema, để 0)
-      const depts = await prisma.department.findMany({
-        where: { orgId: viewer.orgId },
-        select: { id: true, name: true, members: { select: { userId: true } } },
-      });
+      const countByStatus = new Map(statusGroups.map((g) => [g.statusId, g._count]));
+      const funnel = statuses
+        .map((s) => ({ statusId: s.id, name: s.name, color: s.color, count: countByStatus.get(s.id) ?? 0 }))
+        .filter((f) => f.count > 0);
 
-      const deptRanking = await Promise.all(
-        depts.map(async (d) => {
-          const memberIds = d.members.map((m) => m.userId);
-          if (memberIds.length === 0) {
-            return {
-              departmentId: d.id,
-              departmentName: d.name,
-              memberCount: 0,
-              newLeadsThisMonth: 0,
-              closedThisMonth: 0,
-            };
-          }
-          const [newLeads, closed] = await Promise.all([
-            prisma.contact.count({
-              where: {
-                orgId: viewer.orgId,
-                assignedUserId: { in: memberIds },
-                createdAt: { gte: monthStart },
-              },
-            }),
-            prisma.contact.count({
-              where: {
-                orgId: viewer.orgId,
-                assignedUserId: { in: memberIds },
-                status: { in: ['closed_won', 'chot', 'closed'] },
-                updatedAt: { gte: monthStart },
-              },
-            }),
-          ]);
-          return {
-            departmentId: d.id,
-            departmentName: d.name,
-            memberCount: memberIds.length,
-            newLeadsThisMonth: newLeads,
-            closedThisMonth: closed,
-          };
+      // Audit: thao tác "xem hộ" (impersonate) hôm nay.
+      const [recentAudit, auditCountToday] = await Promise.all([
+        prisma.activityLog.findMany({
+          where: { orgId, category: 'impersonate', createdAt: { gte: today } },
+          select: { id: true, action: true, details: true, createdAt: true, user: { select: { id: true, fullName: true } } },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
         }),
-      );
-
-      // Recent audit log (top 5 impersonate action)
-      const recentAudit = await prisma.activityLog.findMany({
-        where: {
-          orgId: viewer.orgId,
-          category: 'impersonate',
-          createdAt: { gte: today },
-        },
-        select: {
-          id: true,
-          action: true,
-          details: true,
-          createdAt: true,
-          user: { select: { id: true, fullName: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      });
-
-      // Audit count today
-      const auditCountToday = await prisma.activityLog.count({
-        where: {
-          orgId: viewer.orgId,
-          category: 'impersonate',
-          createdAt: { gte: today, lt: tomorrow },
-        },
-      });
-
-      // Funnel tháng (toàn org) — count contact theo status
-      const funnelGroups = await prisma.contact.groupBy({
-        by: ['status'],
-        where: { orgId: viewer.orgId, status: { not: null } },
-        _count: true,
-      });
-
-      // New leads tháng
-      const newLeadsThisMonth = await prisma.contact.count({
-        where: { orgId: viewer.orgId, createdAt: { gte: monthStart } },
-      });
-
-      // Total contacts in org
-      const totalContacts = await prisma.contact.count({
-        where: { orgId: viewer.orgId },
-      });
-
-      // 🔭 Phiên theo dõi toàn org (KPI mới Dashboard v4 2026-06-11)
-      const followSessionsOrg = await prisma.careSession.count({
-        where: { orgId: viewer.orgId, state: 'active' },
-      });
+        prisma.activityLog.count({ where: { orgId, category: 'impersonate', createdAt: { gte: today, lt: tomorrow } } }),
+      ]);
 
       return {
-        orgKpi: {
-          totalNicks,
-          nickHealth: {
-            healthy: nicksHealthy,
-            overlimit: nicksOverlimit,
-            banned: nicksBanned,
-            offline: nicksOffline,
-            private: nicksPrivate,
-          },
-          newLeadsThisMonth,
-          totalContacts,
-          auditCountToday,
-          followSessions: followSessionsOrg,
-        },
-        deptRanking: deptRanking.sort((a, b) => b.closedThisMonth - a.closedThisMonth),
-        funnel: funnelGroups.map((g) => ({ status: g.status, count: g._count })),
+        orgKpi: { totalNicks: nicks.length, nickHealth, newContactsThisMonth, totalContacts, auditCountToday },
+        deptRanking: deptRanking.sort((a, b) => b.closedThisMonth - a.closedThisMonth || b.newContactsThisMonth - a.newContactsThisMonth),
+        funnel,
         recentAudit: recentAudit.map((a) => ({
           id: a.id,
           actorName: a.user?.fullName ?? 'Hệ thống',
@@ -816,50 +548,24 @@ export async function dashboardActionHubRoutes(app: FastifyInstance): Promise<vo
     }
   });
 
-  // ─── GET /dashboard/picker/users ──────────────────────────────────────
-  // Picker chip section 1: list users viewerId được phép xem dashboard cá nhân.
-  app.get('/api/v1/dashboard/action-hub/picker/users', async (
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) => {
+  // ─── GET /dashboard/action-hub/picker/users ───────────────────────────────
+  // Bộ chọn "xem hộ": user viewer được phép xem dashboard cá nhân.
+  app.get('/api/v1/dashboard/action-hub/picker/users', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const viewer = request.user!;
-      const scope = await getOwnerScope({
-        userId: viewer.id,
-        orgId: viewer.orgId,
-        legacyRole: viewer.role,
-        resource: 'contact',
+      const scope = await getOwnerScope({ userId: viewer.id, orgId: viewer.orgId, legacyRole: viewer.role, resource: 'contact' });
+      const users = await prisma.user.findMany({
+        where: scope.canViewAll
+          ? { orgId: viewer.orgId, isActive: true }
+          : { id: { in: scope.visibleUserIds }, orgId: viewer.orgId, isActive: true },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          departmentMember: { select: { department: { select: { id: true, name: true } } } },
+        },
+        orderBy: { fullName: 'asc' },
       });
-
-      let users;
-      if (scope.canViewAll) {
-        users = await prisma.user.findMany({
-          where: { orgId: viewer.orgId },
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            departmentMember: {
-              select: { department: { select: { id: true, name: true } } },
-            },
-          },
-          orderBy: { fullName: 'asc' },
-        });
-      } else {
-        users = await prisma.user.findMany({
-          where: { id: { in: scope.visibleUserIds }, orgId: viewer.orgId },
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            departmentMember: {
-              select: { department: { select: { id: true, name: true } } },
-            },
-          },
-          orderBy: { fullName: 'asc' },
-        });
-      }
-
       return {
         canViewAll: scope.canViewAll,
         users: users.map((u) => ({
@@ -877,71 +583,33 @@ export async function dashboardActionHubRoutes(app: FastifyInstance): Promise<vo
     }
   });
 
-  // ─── GET /dashboard/picker/depts ──────────────────────────────────────
-  // Picker chip section 2: list dept viewerId được phép multi-select.
-  app.get('/api/v1/dashboard/action-hub/picker/depts', async (
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ) => {
+  // ─── GET /dashboard/action-hub/picker/depts ───────────────────────────────
+  app.get('/api/v1/dashboard/action-hub/picker/depts', async (request: FastifyRequest, reply: FastifyReply) => {
     try {
       const viewer = request.user!;
-      const scope = await getOwnerScope({
-        userId: viewer.id,
-        orgId: viewer.orgId,
-        legacyRole: viewer.role,
-        resource: 'contact',
-      });
-
+      const scope = await getOwnerScope({ userId: viewer.id, orgId: viewer.orgId, legacyRole: viewer.role, resource: 'contact' });
       type DeptRow = { id: string; name: string; path: string; _count: { members: number } };
+      const deptSelect = { id: true, name: true, path: true, _count: { select: { members: true } } } as const;
       let depts: DeptRow[];
       if (scope.canViewAll) {
-        depts = await prisma.department.findMany({
-          where: { orgId: viewer.orgId },
-          select: {
-            id: true,
-            name: true,
-            path: true,
-            _count: { select: { members: true } },
-          },
-          orderBy: { path: 'asc' },
-        });
+        depts = await prisma.department.findMany({ where: { orgId: viewer.orgId }, select: deptSelect, orderBy: { path: 'asc' } });
       } else {
         // Leader/deputy: depts trong subtree
         const me = await prisma.user.findFirst({
           where: { id: viewer.id, orgId: viewer.orgId },
-          select: {
-            departmentMember: {
-              select: { department: { select: { path: true } } },
-            },
-          },
+          select: { departmentMember: { select: { department: { select: { path: true } } } } },
         });
-        if (!me?.departmentMember) {
-          depts = [];
-        } else {
-          depts = await prisma.department.findMany({
-            where: {
-              orgId: viewer.orgId,
-              path: { startsWith: me.departmentMember.department.path },
-            },
-            select: {
-              id: true,
-              name: true,
-              path: true,
-              _count: { select: { members: true } },
-            },
-            orderBy: { path: 'asc' },
-          });
-        }
+        depts = me?.departmentMember
+          ? await prisma.department.findMany({
+              where: { orgId: viewer.orgId, path: { startsWith: me.departmentMember.department.path } },
+              select: deptSelect,
+              orderBy: { path: 'asc' },
+            })
+          : [];
       }
-
       return {
         canViewAll: scope.canViewAll,
-        depts: depts.map((d) => ({
-          id: d.id,
-          name: d.name,
-          path: d.path,
-          memberCount: d._count.members,
-        })),
+        depts: depts.map((d) => ({ id: d.id, name: d.name, path: d.path, memberCount: d._count.members })),
       };
     } catch (err) {
       logger.error('[dashboard-action-hub] /picker/depts error:', err);

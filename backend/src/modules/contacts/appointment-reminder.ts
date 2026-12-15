@@ -5,7 +5,7 @@
  * for appointments scheduled tomorrow.
  * Runs daily at 08:00 Vietnam time (01:00 UTC).
  */
-import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import type { Server } from 'socket.io';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { withTenant } from '../../shared/tenant/tenant-context.js';
@@ -35,7 +35,7 @@ export function reminderDueMs(startMs: number, offsets: number[], alreadySent: n
 
 export function startAppointmentReminder(io: Server): void {
   // 01:00 UTC = 08:00 Vietnam time (UTC+7)
-  cron.schedule('0 1 * * *', async () => {
+  scheduleTracked('appointment-digest', '0 1 * * *', async () => {
     logger.info('[reminder] Checking tomorrow appointments...');
 
     try {
@@ -102,7 +102,7 @@ export function startAppointmentReminder(io: Server): void {
     }
   }
 
-  cron.schedule('*/5 * * * *', flipOverdue);
+  scheduleTracked('appointment-overdue', '*/5 * * * *', flipOverdue);
   // Catch-up ngay khi container start — fix rows quá hạn lúc server xuống
   void flipOverdue();
 
@@ -170,6 +170,6 @@ export function startAppointmentReminder(io: Server): void {
       actionPromptsRunning = false;
     }
   }
-  cron.schedule('*/5 * * * *', sendActionPrompts);
+  scheduleTracked('appointment-prompts', '*/5 * * * *', sendActionPrompts);
   logger.info('[appointment] Nhắc hoàn thành cron started (every 5 min, 3 lần)');
 }

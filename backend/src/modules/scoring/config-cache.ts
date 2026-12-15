@@ -12,6 +12,7 @@
 import { prisma } from '../../shared/database/prisma-client.js';
 import type { ScoringConfigSnapshot, SignalRuleType, ScoreDimension } from './types.js';
 import { DEFAULT_SCORING_CONFIG } from './constants.js';
+import { normalizeEngagementConfig } from '../engagement/engagement-config.js';
 
 const TTL_MS = 5 * 60 * 1000; // 5 min
 
@@ -122,6 +123,7 @@ async function loadFromDb(orgId: string): Promise<CachedSnapshot> {
       configRow?.stuckDetectionEnabled ?? DEFAULT_SCORING_CONFIG.stuckDetectionEnabled,
     explainabilityEnabled:
       configRow?.explainabilityEnabled ?? DEFAULT_SCORING_CONFIG.explainabilityEnabled,
+    engagement: normalizeEngagementConfig(configRow?.engagementConfig),
   };
 
   const cachedRules: CachedSignalRule[] = rules.map((r) => ({

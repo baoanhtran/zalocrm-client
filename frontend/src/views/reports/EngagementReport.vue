@@ -12,12 +12,14 @@ interface Kpis {
 }
 interface HeatRow { contactId: string; name: string; cells: number[] }
 interface PatternSlice { pattern: string; count: number }
-interface CoolingRow { contactId: string; name: string; saleName: string; silentDays: number; score: number }
-interface HotRow { contactId: string; name: string; saleName: string; signal: string; score: number }
+// 2026-11-13: bỏ cột "Sale" (khách vào từ Zalo không gán sale); "Im lặng" từ tin cuối của khách,
+// "Tín hiệu mua" = quy tắc Ý định mua gần nhất (null = chưa có).
+interface CoolingRow { contactId: string; name: string; pattern: string | null; silentDays: number | null; score: number }
+interface HotRow { contactId: string; name: string; pattern: string | null; signal: string | null; score: number }
 interface InteractionTypes { inbound: number; outbound: number; reaction: number; voiceCall: number }
 interface EngagementData {
-  from?: string
-  to?: string
+  windowDays: number
+  noiseCount: number
   kpis: Kpis
   heatmap: HeatRow[]
   patternDist: PatternSlice[]
@@ -72,7 +74,7 @@ const PATTERN_META: Record<string, { label: string; color: string }> = {
   champion: { label: 'Champion (bền)', color: '#f79009' },
   stable: { label: 'Ổn định', color: '#1786be' },
   cooling: { label: 'Đang nguội', color: '#5bb8e5' },
-  cold: { label: 'Lạnh (im lặng)', color: '#97a0ac' },
+  cold: { label: 'Lạnh (ít tương tác)', color: '#97a0ac' },
 }
 const PATTERN_ORDER = ['hot', 'champion', 'stable', 'cooling', 'cold']
 
@@ -104,8 +106,11 @@ function donutGradient(list: PatternSlice[]): string {
   return `conic-gradient(${stops.join(', ')})`
 }
 
-function silentPill(days: number): string {
-  return days >= 9 ? 'danger' : 'warn'
+function silentPill(days: number | null): string {
+  return days != null && days >= 9 ? 'danger' : 'warn'
+}
+function profileLink(contactId: string): string {
+  return `/customers/${contactId}/activity`
 }
 </script>
 
@@ -120,7 +125,8 @@ function silentPill(days: number): string {
             <div class="rpt-h1">Engagement &amp; Tương tác KH</div>
             <div class="rpt-sub">
               Đọc nhịp tương tác 28 ngày để bắt khách đang nóng (nên đẩy chốt ngay)
-              và khách đang nguội (cần cứu trước khi rơi). Theo dõi từng khách qua heatmap.
+              và khách đang nguội (cần cứu trước khi rơi). Cách tính điểm và ngưỡng nhãn sửa ở
+              Cài đặt → Chấm điểm khách hàng.
             </div>
           </div>
         </div>
@@ -169,19 +175,19 @@ function silentPill(days: number): string {
           </div>
           <div class="kpi">
             <div class="top">
-              <span class="label">KH khởi tạo chat</span>
+              <span class="label">Ngày khách nhắn trước</span>
               <span class="kic"><v-icon size="18">mdi-message-arrow-left-outline</v-icon></span>
             </div>
             <div class="val">{{ pct(data.kpis.customerInitiatedPct) }}<span class="u">%</span></div>
-            <div class="delta flat"><v-icon size="14">mdi-circle-medium</v-icon> Inbound chủ động</div>
+            <div class="delta flat"><v-icon size="14">mdi-circle-medium</v-icon> trên số ngày có tương tác</div>
           </div>
           <div class="kpi">
             <div class="top">
-              <span class="label">Tương tác/ngày TB</span>
+              <span class="label">Tương tác/ngày (TB)</span>
               <span class="kic"><v-icon size="18">mdi-chart-timeline-variant</v-icon></span>
             </div>
             <div class="val">{{ fmt(data.kpis.avgInteractionsPerDay) }}</div>
-            <div class="delta flat"><v-icon size="14">mdi-circle-medium</v-icon> inbound + outbound + reaction</div>
+            <div class="delta flat"><v-icon size="14">mdi-circle-medium</v-icon> tin khách + tin mình + thả tim</div>
           </div>
         </div>
 
@@ -237,6 +243,7 @@ function silentPill(days: number): string {
                 class="rk-empty"
               >
                 Chưa có dữ liệu phân bố.
+                <div v-if="data.noiseCount" style="margin-top: 6px">{{ fmt(data.noiseCount) }} khách chưa đủ dữ liệu để xếp nhãn.</div>
               </div>
               <template v-else>
                 <div style="display: flex; justify-content: center; margin-bottom: 16px">
@@ -253,6 +260,9 @@ function silentPill(days: number): string {
                     {{ patternLabel(p.pattern) }}
                     <span class="b" style="margin-left: auto">{{ fmt(p.count) }}</span>
                   </div>
+                </div>
+                <div v-if="data.noiseCount" class="faint" style="font-size: 11.5px; margin-top: 10px">
+                  + {{ fmt(data.noiseCount) }} khách chưa đủ dữ liệu để xếp nhãn
                 </div>
               </template>
             </div>
@@ -276,7 +286,7 @@ function silentPill(days: number): string {
                   <thead>
                     <tr>
                       <th>Khách hàng</th>
-                      <th>Sale</th>
+                      <th>Nhãn</th>
                       <th>Im lặng</th>
                       <th class="num">Điểm</th>
                     </tr>
@@ -284,13 +294,16 @@ function silentPill(days: number): string {
                   <tbody>
                     <tr v-for="c in data.cooling" :key="c.contactId">
                       <td>
-                        <div class="cellname">
+                        <RouterLink :to="profileLink(c.contactId)" class="cellname" style="color: inherit; text-decoration: none">
                           <span class="av" :style="{ background: avColor(c.name) }">{{ initials(c.name) }}</span>
                           <div>{{ c.name }}</div>
-                        </div>
+                        </RouterLink>
                       </td>
-                      <td>{{ c.saleName || '—' }}</td>
-                      <td><span class="pill" :class="silentPill(c.silentDays)">{{ fmt(c.silentDays) }} ngày</span></td>
+                      <td>{{ c.pattern ? patternLabel(c.pattern) : '—' }}</td>
+                      <td>
+                        <span v-if="c.silentDays != null" class="pill" :class="silentPill(c.silentDays)">{{ fmt(c.silentDays) }} ngày</span>
+                        <span v-else class="faint">—</span>
+                      </td>
                       <td class="num">{{ fmt(c.score) }}</td>
                     </tr>
                   </tbody>
@@ -314,21 +327,24 @@ function silentPill(days: number): string {
                   <thead>
                     <tr>
                       <th>Khách hàng</th>
-                      <th>Sale</th>
-                      <th>Tín hiệu mua</th>
+                      <th>Nhãn</th>
+                      <th>Tín hiệu mua gần nhất</th>
                       <th class="num">Điểm</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="h in data.hot" :key="h.contactId">
                       <td>
-                        <div class="cellname">
+                        <RouterLink :to="profileLink(h.contactId)" class="cellname" style="color: inherit; text-decoration: none">
                           <span class="av" :style="{ background: avColor(h.name) }">{{ initials(h.name) }}</span>
                           <div>{{ h.name }}</div>
-                        </div>
+                        </RouterLink>
                       </td>
-                      <td>{{ h.saleName || '—' }}</td>
-                      <td><span class="pill ok">{{ h.signal || 'Tín hiệu mua' }}</span></td>
+                      <td>{{ h.pattern ? patternLabel(h.pattern) : '—' }}</td>
+                      <td>
+                        <span v-if="h.signal" class="pill ok">{{ h.signal }}</span>
+                        <span v-else class="faint">—</span>
+                      </td>
                       <td class="num">{{ fmt(h.score) }}</td>
                     </tr>
                   </tbody>
@@ -354,7 +370,7 @@ function silentPill(days: number): string {
               <span class="kic"><v-icon size="18">mdi-message-arrow-right-outline</v-icon></span>
             </div>
             <div class="val">{{ fmt(data.interactionTypes.outbound) }}</div>
-            <div class="delta flat"><v-icon size="14">mdi-robot-outline</v-icon> Gồm tin bot gửi</div>
+            <div class="delta flat"><v-icon size="14">mdi-circle-medium</v-icon> Tin tư vấn viên gửi</div>
           </div>
           <div class="kpi">
             <div class="top">

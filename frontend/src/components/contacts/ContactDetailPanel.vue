@@ -109,7 +109,7 @@
             <span class="cdp-info-value">{{ contact.source || '—' }}</span>
           </div>
           <div class="cdp-info-row">
-            <span class="cdp-info-label">Lead score</span>
+            <span class="cdp-info-label">Điểm khách</span>
             <span class="cdp-info-value">
               <span class="cdp-score" :class="scoreClass">{{ Math.round((contact as any).displayLeadScore ?? contact.leadScore ?? 0) }}</span>
             </span>

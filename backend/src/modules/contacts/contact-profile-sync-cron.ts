@@ -19,6 +19,7 @@
  *  - Mutex chống overlap.
  */
 import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
 import { zaloOps } from '../../shared/zalo-operations.js';
@@ -38,7 +39,7 @@ export function startContactProfileSyncCron(): void {
     logger.info('[contact-profile-sync] Already started, skipping');
     return;
   }
-  cronTask = cron.schedule(CRON_SCHEDULE, async () => {
+  cronTask = scheduleTracked('contact-profile-sync', CRON_SCHEDULE, async () => {
     if (cronRunning) {
       logger.warn('[contact-profile-sync] Previous cycle still running, skip tick');
       return;

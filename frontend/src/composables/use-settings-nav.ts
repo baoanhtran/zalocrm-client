@@ -97,7 +97,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { id: 'statuses', label: 'Trạng thái KH', icon: 'mdi-flag-outline', route: '/settings/crm/statuses', permission: 'admin', resource: 'settings', aliases: ['stage', 'pipeline', 'trạng thái'] },
       { id: 'tags-v2', label: 'Nhãn KH', icon: 'mdi-tag-multiple-outline', route: '/settings/crm/tags-v2', permission: 'admin', resource: 'tag', aliases: ['tag', 'tag mới', 'tag taxonomy', 'friend tag', 'crm tag', 'nhãn'] },
       { id: 'zalo-labels', label: 'Tag Zalo native', icon: 'mdi-label-outline', route: '/settings/crm/zalo-labels', permission: 'admin', resource: 'settings', aliases: ['zalo label', 'nhãn zalo'] },
-      { id: 'scoring', label: 'Lead scoring', icon: 'mdi-chart-line', route: '/settings/crm/scoring', permission: 'admin', resource: 'settings', aliases: ['điểm', 'chấm điểm', 'score'] },
+      { id: 'scoring', label: 'Chấm điểm khách hàng', icon: 'mdi-chart-line', route: '/settings/crm/scoring', permission: 'admin', resource: 'settings', aliases: ['điểm', 'chấm điểm', 'score'] },
       { id: 'appointments', label: 'Lịch hẹn & Nhắc hẹn', icon: 'mdi-calendar-clock-outline', route: '/settings/crm/appointments', permission: 'admin', resource: 'settings', aliases: ['lịch hẹn', 'appointment', 'nhắc hẹn', 'reminder', 'zalo reminder', 'nhắc lịch'] },
       { id: 'lead-distribution', label: 'Chia lead tự động', icon: 'mdi-account-switch-outline', route: '/settings/crm/lead-distribution', permission: 'admin', resource: 'lead_distribution', aliases: ['chia lead', 'phân lead', 'giao lead', 'round robin', 'chăm cùng', 'sale thứ 2', 'phân công'] },
       // Mẫu tin nhắn — mở lại menu sau khi CRUD + trang quản lý đã làm xong (trước

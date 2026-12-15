@@ -21,6 +21,7 @@
  * itself catch all để 1 account lỗi không break iteration.
  */
 import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import type { Server } from 'socket.io';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
@@ -47,7 +48,7 @@ export function startFriendSyncCron(io: Server | null): void {
     logger.info('[friend-sync-cron] Already started, skipping');
     return;
   }
-  cronTask = cron.schedule(CRON_SCHEDULE, async () => {
+  cronTask = scheduleTracked('friend-sync', CRON_SCHEDULE, async () => {
     if (cronRunning) {
       logger.warn('[friend-sync-cron] Previous cycle still running, skipping this tick');
       return;

@@ -22,9 +22,6 @@
         <button class="rk-btn ghost" :disabled="loading" @click="load">
           <v-icon icon="mdi-refresh" size="16" /> Làm mới
         </button>
-        <button class="rk-btn" disabled title="Sắp có">
-          <v-icon icon="mdi-file-excel-outline" size="16" /> Xuất Excel
-        </button>
       </div>
     </div>
 
@@ -97,7 +94,6 @@
                 <th class="num">Phản hồi TB</th>
                 <th class="num">Lịch hẹn</th>
                 <th class="num">Chốt</th>
-                <th class="num">Lead pool dùng</th>
                 <th style="width:170px">Điểm hiệu suất</th>
               </tr>
             </thead>
@@ -124,11 +120,11 @@
                 <td class="num">{{ fmt(s.contacts) }}</td>
                 <td class="num">{{ fmt(s.sent) }}</td>
                 <td class="num">
-                  <span class="pill" :class="respClass(s.avgResponseMin)">{{ fmt(s.avgResponseMin) }} phút</span>
+                  <span v-if="s.responses" class="pill" :class="respClass(s.avgResponseMin)">{{ fmt(s.avgResponseMin) }} phút</span>
+                  <span v-else class="faint">—</span>
                 </td>
                 <td class="num">{{ fmt(s.apptDone) }} / {{ fmt(s.apptNoShow) }}</td>
                 <td class="num"><span class="pill ok">{{ fmt(s.closed) }}</span></td>
-                <td class="num">{{ fmt(s.leadPoolUsed) }}</td>
                 <td>
                   <div style="display:flex;align-items:center;gap:8px">
                     <div class="bar" :class="scoreClass(s.score)" style="flex:1">
@@ -508,7 +504,8 @@ interface SaleRow {
   apptDone: number;
   apptNoShow: number;
   closed: number;
-  leadPoolUsed: number;
+  /** Số lượt trả lời (trong 24h) dùng để tính "Phản hồi TB" — 0 thì hiện "—". */
+  responses: number;
   score: number;
 }
 interface DeptRow {
@@ -581,8 +578,8 @@ function dateRange(): { from: string; to: string } {
   const days = ranges.find((r) => r.key === range.value)?.days ?? 30;
   const to = new Date();
   const from = new Date();
-  from.setDate(from.getDate() - days);
-  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  from.setDate(from.getDate() - (days - 1));
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   return { from: iso(from), to: iso(to) };
 }
 

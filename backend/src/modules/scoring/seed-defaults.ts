@@ -16,7 +16,9 @@
  * Sau seed, tất cả tunable từ Settings UI (PR6).
  */
 
-import { prisma } from '../../shared/database/prisma-client.js';
+import { Prisma } from '@prisma/client';
+import { prisma, tenantTransaction } from '../../shared/database/prisma-client.js';
+import { invalidateCache } from './config-cache.js';
 import { logger } from '../../shared/utils/logger.js';
 import {
   DEFAULT_SCORING_CONFIG,
@@ -70,9 +72,10 @@ export async function seedScoringDefaults(orgId: string): Promise<SeedResult> {
       (r) => r.signalKey
     )
   );
-  const newSignalRules = DEFAULT_SIGNAL_RULES.filter(
-    (r) => !existingSignalKeys.has(r.signalKey)
-  ).map((r) => ({
+  // 2026-11-13: CHỈ seed khi tổ chức chưa có quy tắc nào. Trước đây bù mọi khoá mặc định còn
+  // thiếu ở mỗi lần đăng nhập (autoSeedScoringIfNeeded) → quy tắc người dùng đã XOÁ ở trang Chấm
+  // điểm tự mọc lại. Muốn lấy lại bộ mặc định thì dùng resetScoringToDefaults (nút Khôi phục).
+  const newSignalRules = (existingSignalKeys.size > 0 ? [] : DEFAULT_SIGNAL_RULES).map((r) => ({
     orgId,
     signalKey: r.signalKey,
     dimension: r.dimension,
@@ -194,4 +197,47 @@ export async function seedAllOrgs(): Promise<SeedResult[]> {
   }
 
   return results;
+}
+
+/**
+ * Khôi phục bộ mặc định NHÀ THUỐC cho một tổ chức (nút "Khôi phục bộ mặc định nhà thuốc"):
+ * thay TOÀN BỘ quy tắc cộng/trừ điểm, đặt trọng số + giảm điểm khi im lặng + cấu hình tương tác
+ * về mặc định. Giữ nguyên ba cờ điều khiển. Không đụng điểm đã chấm (bấm "Tính lại" nếu cần).
+ */
+export async function resetScoringToDefaults(orgId: string): Promise<{ rulesCreated: number }> {
+  const rows = DEFAULT_SIGNAL_RULES.map((r) => ({
+    orgId,
+    signalKey: r.signalKey,
+    dimension: r.dimension,
+    ruleType: r.ruleType,
+    delta: r.delta,
+    capPerDay: r.capPerDay ?? null,
+    capTotal: r.capTotal ?? null,
+    keywords: r.keywords ?? [],
+    label: r.label,
+    applicableStages: r.applicableStages ?? [],
+    enabled: true,
+  }));
+  const defaults = {
+    weightEngagement: DEFAULT_SCORING_CONFIG.weightEngagement,
+    weightIntent: DEFAULT_SCORING_CONFIG.weightIntent,
+    weightFit: DEFAULT_SCORING_CONFIG.weightFit,
+    weightVelocity: DEFAULT_SCORING_CONFIG.weightVelocity,
+    decayDay3to7: DEFAULT_SCORING_CONFIG.decayDay3to7,
+    decayDay7to14: DEFAULT_SCORING_CONFIG.decayDay7to14,
+    decayDay14to30: DEFAULT_SCORING_CONFIG.decayDay14to30,
+    decayDay30to60: DEFAULT_SCORING_CONFIG.decayDay30to60,
+  };
+  await tenantTransaction(async (tx) => {
+    await tx.scoreSignalRule.deleteMany({ where: { orgId } });
+    await tx.scoreSignalRule.createMany({ data: rows });
+    await tx.scoringConfig.upsert({
+      where: { orgId },
+      create: { orgId, ...DEFAULT_SCORING_CONFIG },
+      update: { ...defaults, engagementConfig: Prisma.DbNull },
+    });
+  });
+  invalidateCache(orgId);
+  logger.info({ orgId, rules: rows.length }, 'Scoring reset to pharmacy defaults');
+  return { rulesCreated: rows.length };
 }

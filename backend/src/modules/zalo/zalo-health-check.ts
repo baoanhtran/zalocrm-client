@@ -5,7 +5,7 @@
  * Runs every 5 minutes to detect disconnected accounts and auto-reconnect them.
  * Also runs a daily session refresh at 04:00 UTC to keep cookies fresh.
  */
-import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { Prisma } from '@prisma/client';
 import { zaloPool } from './zalo-pool.js';
 import { prisma } from '../../shared/database/prisma-client.js';
@@ -14,7 +14,7 @@ import { runSystemQuery } from '../../shared/tenant/tenant-context.js';
 
 export function startZaloHealthCheck(): void {
   // Every 5 minutes: check all accounts with saved sessions
-  cron.schedule('*/5 * * * *', async () => {
+  scheduleTracked('zalo-health', '*/5 * * * *', async () => {
     try {
       // Cross-org admin sweep (account theo sessionData, không gắn 1 org) → runSystemQuery.
       // FIX 2 nick-ghost (2026-06-13): lọc SỚM thẻ ma (zaloUid=null) khỏi sweep — guard
@@ -50,7 +50,7 @@ export function startZaloHealthCheck(): void {
   });
 
   // Daily at 04:00 UTC (11:00 AM VN): refresh all sessions to keep cookies alive
-  cron.schedule('0 4 * * *', async () => {
+  scheduleTracked('zalo-health-daily', '0 4 * * *', async () => {
     logger.info('[health-check] Daily session refresh starting...');
     try {
       // Cross-org admin sweep (account theo sessionData, không gắn 1 org) → runSystemQuery.
@@ -89,7 +89,7 @@ export function startZaloHealthCheck(): void {
   // (archivedAt). T4b (2026-06-20): đổi ngưỡng 15 phút → 24h — nick-ma phải HIỆN 24h ở UI
   // (badge "Đang chờ quét QR") trước khi ẩn, tránh biến mất giữa lúc sale quét QR dở.
   // Logic + điều kiện an toàn nằm trong zaloPool.cleanupStaleGhosts.
-  cron.schedule('0 * * * *', async () => {
+  scheduleTracked('zalo-health-hourly', '0 * * * *', async () => {
     try {
       const n = await zaloPool.cleanupStaleGhosts(24 * 60);
       if (n > 0) logger.info(`[health-check] dọn ${n} thẻ ma qr_pending cũ`);

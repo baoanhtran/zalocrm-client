@@ -1133,8 +1133,15 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
           ? body.phonesExtra.filter((p: any) => p && typeof p.phone === 'string' && p.phone.trim())
           : null;
       }
+      // 2026-11-13: đổi giai đoạn ở cấp KHÁCH (picker cột 3/4 của chat) → ghi mốc + người đổi
+      // để Dashboard/Báo cáo đếm "chốt trong kỳ / ai chốt".
+      const statusIdChanging = statusIdPatch !== undefined && statusIdPatch !== existing.statusId;
       if (statusIdPatch !== undefined) {
         updateData.statusId = statusIdPatch;
+      }
+      if (statusIdChanging) {
+        updateData.statusChangedAt = new Date();
+        updateData.statusChangedByUserId = user.id;
       }
       if (body.firstContactDate !== undefined) {
         updateData.firstContactDate = body.firstContactDate ? new Date(body.firstContactDate) : null;
@@ -1149,6 +1156,17 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
           _count: { select: { conversations: true } },
         },
       });
+
+      // 2026-11-13 FIX — giai đoạn đặt ở cấp KHÁCH phải ghi xuống MỌI friend của khách (FE đã
+      // phát 'friend:updated' cho mọi friend bên dưới, nhưng DB friends không đổi). Không ghi
+      // thì lần chấm điểm kế tiếp updateContactAggregate lấy status MAX của friends (thường là
+      // "Mới" do tự gán mặc định) đè ngược lên → "Chốt" tự quay về "Mới".
+      if (statusIdChanging) {
+        await prisma.friend.updateMany({
+          where: { contactId: id, orgId: user.orgId },
+          data: { statusId: statusIdPatch ?? null, stageEnteredAt: new Date() },
+        });
+      }
 
       if (existing.status !== updated.status) {
         const org = await prisma.organization.findUnique({
@@ -1745,6 +1763,13 @@ export async function contactRoutes(app: FastifyInstance): Promise<void> {
           ...(body.aliasInNick !== undefined ? { aliasInNick: body.aliasInNick } : {}),
         },
       });
+
+      // 2026-11-13 — đổi trạng thái theo nick → tính lại trạng thái cấp KHÁCH ngay (trước đây
+      // phải chờ tới lần chấm điểm kế tiếp mới cập nhật), ghi người đổi để đếm "ai chốt".
+      if (friend.contactId && body.statusId !== undefined && body.statusId !== friend.statusId) {
+        const { updateContactAggregate } = await import('../scoring/aggregate-contact.js');
+        await updateContactAggregate(friend.contactId, { changedByUserId: user.id });
+      }
 
       // ── ACTIVITY LOG — per-pair mutations log với entityType='contact' để timeline KH thấy
       const entityId = friend.contactId;

@@ -4,7 +4,7 @@
  * scoring/constants.ts — Default seed data cho Phase 6 Lead Scoring Engine.
  *
  * Match với CEO review design 2026-05-15:
- *   Weights:   E 35% · I 30% · F 15% · V 20%
+ *   Weights:   E 50% · I 50% · F 0% · V 0% (nhà thuốc 2026-11-13)
  *   Decay:     -1/-3/-5/-8 per ngày (3-7/7-14/14-30/30-60)
  *   Stages:    8 stages BĐS pipeline (Mới → Tiếp cận → ... → Chốt)
  *   Bottleneck: Stage 1-2-3 (Mới/Tiếp cận/Hẹn gặp)
@@ -23,259 +23,86 @@ import type {
 // SIGNAL RULES — 30+ rules tăng/hạ điểm theo dimension
 // ═══════════════════════════════════════════════════════════════════════════
 
+// 2026-11-13 — BỘ QUY TẮC NHÀ THUỐC (user duyệt), thay bộ bất động sản cũ. Chỉ gồm quy tắc có
+// cơ chế phát hiện CHẠY ĐƯỢC: kiểu 'action' do code kích (LIVE_ACTION_SIGNAL_KEYS) + kiểu
+// 'keyword' (khớp "có chứa cụm từ", không phân biệt hoa thường; có dấu ≠ không dấu nên kèm cả
+// hai dạng). capPerDay tính bằng ĐIỂM trong 24 giờ (score-engine.filterByDayCaps).
+// Bộ cũ có cả quy tắc 'profile' / 'velocity' / hành động không ai kích (đặt cọc, ký HĐ…) — đã bỏ.
 export const DEFAULT_SIGNAL_RULES: SignalRuleSeed[] = [
-  // ── ENGAGEMENT (35% weight) — Tương tác ─────────────────────────────────
+  // ── Tự động — Tương tác ─────────────────────────────────────────────────
+  { signalKey: 'inbound_message', dimension: 'engagement', ruleType: 'action', delta: 3, capPerDay: 15, label: 'Khách gửi tin nhắn' },
+  { signalKey: 'fast_response', dimension: 'engagement', ruleType: 'action', delta: 5, capPerDay: 5, label: 'Khách trả lời nhanh (dưới 5 phút)' },
+  { signalKey: 'long_message', dimension: 'engagement', ruleType: 'action', delta: 2, capPerDay: 10, label: 'Khách gửi tin dài (trên 50 ký tự)' },
+  { signalKey: 'voice_or_call', dimension: 'engagement', ruleType: 'action', delta: 8, label: 'Khách gửi tin thoại / gọi điện' },
+  { signalKey: 'kh_initiates_after_silent', dimension: 'engagement', ruleType: 'action', delta: 15, label: 'Khách chủ động nhắn lại sau 7 ngày im lặng' },
+  { signalKey: 'short_reply', dimension: 'engagement', ruleType: 'action', delta: -2, capPerDay: 6, label: 'Khách trả lời cụt (1–3 ký tự)' },
+  { signalKey: 'slow_response_self', dimension: 'engagement', ruleType: 'action', delta: -5, label: 'Nhà thuốc trả lời chậm (quá 24 giờ)' },
+
+  // ── Tự động — Ý định mua ────────────────────────────────────────────────
+  { signalKey: 'appointment_book', dimension: 'intent', ruleType: 'action', delta: 20, label: 'Khách đặt lịch hẹn' },
+  { signalKey: 'appointment_complete', dimension: 'intent', ruleType: 'action', delta: 30, label: 'Lịch hẹn hoàn thành' },
+
+  // ── Từ khoá — Ý định mua (cộng) ─────────────────────────────────────────
   {
-    signalKey: 'inbound_message',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: 3,
-    capPerDay: 15, // max +15/ngày
-    label: 'KH gửi tin nhắn',
+    signalKey: 'kw_hoi_gia', dimension: 'intent', ruleType: 'keyword', delta: 15, capPerDay: 15, label: 'Hỏi giá',
+    keywords: ['giá bao nhiêu', 'bao nhiêu tiền', 'bao tiền', 'giá sao', 'giá thế nào', 'báo giá', 'gia bao nhieu', 'bao nhieu tien'],
   },
   {
-    signalKey: 'fast_response',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: 5,
-    capPerDay: 5,
-    label: 'KH phản hồi nhanh (< 5 phút)',
+    signalKey: 'kw_con_hang', dimension: 'intent', ruleType: 'keyword', delta: 10, capPerDay: 10, label: 'Hỏi còn hàng / có bán',
+    keywords: ['còn hàng', 'còn không', 'có bán', 'có sẵn', 'có loại', 'có thuốc', 'con hang', 'co ban'],
   },
   {
-    signalKey: 'long_message',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: 2,
-    capPerDay: 10,
-    label: 'KH gửi tin dài (> 50 ký tự)',
+    signalKey: 'kw_cach_dung', dimension: 'intent', ruleType: 'keyword', delta: 8, capPerDay: 8, label: 'Hỏi cách dùng / liều dùng',
+    keywords: ['cách dùng', 'cách uống', 'uống thế nào', 'uống như nào', 'liều', 'ngày uống mấy', 'trước hay sau ăn', 'tác dụng phụ', 'có dùng được', 'cach dung'],
   },
   {
-    signalKey: 'voice_or_call',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: 8,
-    label: 'KH gửi voice / video call',
+    signalKey: 'kw_tu_van', dimension: 'intent', ruleType: 'keyword', delta: 8, capPerDay: 8, label: 'Hỏi tư vấn / kể triệu chứng',
+    keywords: ['tư vấn', 'nên uống gì', 'uống thuốc gì', 'dùng thuốc gì', 'bị ho', 'bị sốt', 'bị đau', 'bị ngứa', 'mất ngủ', 'tu van'],
   },
   {
-    signalKey: 'kh_reacts',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: 1,
-    capPerDay: 5,
-    label: 'KH react / reply tin của mình',
+    signalKey: 'kw_don_thuoc', dimension: 'intent', ruleType: 'keyword', delta: 15, capPerDay: 15, label: 'Gửi / hỏi theo đơn thuốc',
+    keywords: ['đơn thuốc', 'toa thuốc', 'kê đơn', 'theo đơn', 'đơn bác sĩ', 'don thuoc'],
   },
   {
-    signalKey: 'kh_initiates_after_silent',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: 15,
-    capTotal: null, // mỗi lần re-engage đều cộng
-    label: 'KH chủ động chat lại sau im lặng',
+    signalKey: 'kw_khuyen_mai', dimension: 'intent', ruleType: 'keyword', delta: 8, capPerDay: 8, label: 'Hỏi khuyến mãi',
+    keywords: ['khuyến mãi', 'giảm giá', 'ưu đãi', 'chiết khấu', 'tặng kèm', 'combo', 'voucher', 'khuyen mai'],
+  },
+  {
+    signalKey: 'kw_giao_hang', dimension: 'intent', ruleType: 'keyword', delta: 12, capPerDay: 12, label: 'Hỏi giao hàng',
+    keywords: ['ship', 'giao hàng', 'giao tận', 'gửi về', 'phí ship', 'bao lâu thì nhận', 'freeship', 'giao hang'],
+  },
+  {
+    signalKey: 'kw_thanh_toan', dimension: 'intent', ruleType: 'keyword', delta: 18, capPerDay: 18, label: 'Hỏi thanh toán',
+    keywords: ['chuyển khoản', 'số tài khoản', 'stk', 'thanh toán', 'ship cod', 'trả tiền', 'quẹt thẻ', 'chuyen khoan'],
+  },
+  {
+    signalKey: 'kw_dat_mua', dimension: 'intent', ruleType: 'keyword', delta: 25, capPerDay: 25, label: 'Muốn mua / chốt đơn',
+    keywords: ['đặt hàng', 'lên đơn', 'chốt đơn', 'lấy cho', 'muốn mua', 'mua cho', 'mua thuốc', 'order', 'dat hang'],
+  },
+  {
+    signalKey: 'kw_dia_chi', dimension: 'intent', ruleType: 'keyword', delta: 6, capPerDay: 6, label: 'Hỏi địa chỉ / giờ mở cửa',
+    keywords: ['địa chỉ', 'ở đâu', 'mấy giờ mở', 'mở cửa', 'đóng cửa', 'chỉ đường', 'dia chi'],
   },
 
-  // ── INTENT (30% weight) — Ý định mua qua keyword ────────────────────────
+  // ── Từ khoá — Ý định mua (trừ) ──────────────────────────────────────────
   {
-    signalKey: 'ask_price',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 15,
-    keywords: ['giá bao nhiêu', 'rao bao nhiêu', 'bao tiền', 'giá rao', 'giá thật'],
-    label: 'KH hỏi giá rõ ràng',
+    signalKey: 'kw_che_gia', dimension: 'intent', ruleType: 'keyword', delta: -8, capPerDay: 8, label: 'Chê đắt / so giá nơi khác',
+    keywords: ['đắt quá', 'đắt thế', 'sao đắt', 'chỗ khác rẻ', 'nơi khác rẻ', 'bên kia rẻ', 'dat qua'],
   },
   {
-    signalKey: 'ask_payment',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 20,
-    keywords: ['trả trước', 'vay được không', 'thanh toán', 'đóng góp', 'trả góp', 'lãi suất'],
-    label: 'KH hỏi về thanh toán',
+    signalKey: 'kw_tu_choi', dimension: 'intent', ruleType: 'keyword', delta: -10, capPerDay: 10, label: 'Từ chối / để sau',
+    keywords: ['không cần', 'không mua', 'không lấy', 'để sau', 'thôi ạ', 'thôi em', 'khong can'],
   },
-  {
-    signalKey: 'ask_project_detail',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 10,
-    keywords: ['vị trí', 'view', 'hướng', 'diện tích', 'mặt tiền', 'tầng', 'số phòng'],
-    label: 'KH hỏi chi tiết dự án',
-  },
-  {
-    signalKey: 'ask_documents',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 12,
-    keywords: ['tài liệu', 'bảng giá', 'brochure', 'pdf', 'gửi file', 'thông tin chi tiết'],
-    label: 'KH xin tài liệu / báo giá',
-  },
-  {
-    signalKey: 'ask_legal',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 18,
-    keywords: ['hợp đồng', 'hđ', 'công chứng', 'sổ đỏ', 'sổ hồng', 'pháp lý', 'thủ tục'],
-    label: 'KH hỏi thủ tục pháp lý',
-  },
-  {
-    signalKey: 'ask_promo',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 10,
-    keywords: ['ưu đãi', 'khuyến mãi', 'chiết khấu', 'giảm giá', 'tặng'],
-    label: 'KH hỏi ưu đãi / khuyến mãi',
-  },
-  {
-    signalKey: 'mention_decisionmaker',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 8,
-    keywords: ['vợ em', 'chồng em', 'anh trai', 'gia đình', 'ba mẹ', 'bố mẹ', 'cha mẹ'],
-    label: 'KH đề cập decision-maker khác',
-  },
-  {
-    signalKey: 'ask_future',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: 15,
-    keywords: ['khi nào bàn giao', 'tháng nào ký', 'năm sau', 'cuối năm', 'sang năm'],
-    label: 'KH đặt câu hỏi tương lai',
-  },
+];
 
-  // ── INTENT — Action milestones (event-based) ────────────────────────────
-  {
-    signalKey: 'appointment_book',
-    dimension: 'intent',
-    ruleType: 'action',
-    delta: 25,
-    capTotal: 50, // max +50 từ booking (tránh spam)
-    label: 'Đã đặt lịch xem nhà',
-  },
-  {
-    signalKey: 'appointment_complete',
-    dimension: 'intent',
-    ruleType: 'action',
-    delta: 35,
-    label: 'Hoàn thành lịch xem nhà',
-  },
-  {
-    signalKey: 'document_sent',
-    dimension: 'intent',
-    ruleType: 'action',
-    delta: 15,
-    capPerDay: 15,
-    label: 'Đã nhận báo giá',
-  },
-  {
-    signalKey: 'deposit',
-    dimension: 'intent',
-    ruleType: 'action',
-    delta: 50,
-    label: 'Đặt cọc giữ chỗ',
-  },
-  {
-    signalKey: 'sign_contract',
-    dimension: 'intent',
-    ruleType: 'action',
-    delta: 50,
-    label: 'Ký hợp đồng mua bán',
-  },
-
-  // ── FIT (15% weight) — Phù hợp dự án (profile-based) ────────────────────
-  {
-    signalKey: 'budget_match',
-    dimension: 'fit',
-    ruleType: 'profile',
-    delta: 20,
-    capTotal: 20,
-    label: 'Ngân sách khớp dự án',
-  },
-  {
-    signalKey: 'location_match',
-    dimension: 'fit',
-    ruleType: 'profile',
-    delta: 10,
-    capTotal: 10,
-    label: 'Vị trí mong muốn khớp dự án',
-  },
-  {
-    signalKey: 'type_match',
-    dimension: 'fit',
-    ruleType: 'profile',
-    delta: 8,
-    capTotal: 8,
-    label: 'Loại hình (gia đình/căn hộ) khớp dự án',
-  },
-  {
-    signalKey: 'referral_link',
-    dimension: 'fit',
-    ruleType: 'profile',
-    delta: 15,
-    capTotal: 15,
-    label: 'Người thân/bạn đã mua dự án cùng',
-  },
-
-  // ── VELOCITY (20% weight) — Đà tăng nhiệt ───────────────────────────────
-  {
-    signalKey: 'streak_3days',
-    dimension: 'velocity',
-    ruleType: 'velocity',
-    delta: 5,
-    capPerDay: 5,
-    label: '3 ngày liên tiếp có tương tác',
-  },
-  {
-    signalKey: 'trend_up_week',
-    dimension: 'velocity',
-    ruleType: 'velocity',
-    delta: 10,
-    capPerDay: 10,
-    label: 'Score tăng tuần qua',
-  },
-  {
-    signalKey: 'action_chain',
-    dimension: 'velocity',
-    ruleType: 'velocity',
-    delta: 15,
-    label: 'Chuỗi action (book → xem → đàm phán)',
-  },
-
-  // ── NEGATIVE SIGNALS ────────────────────────────────────────────────────
-  {
-    signalKey: 'seen_zoned',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: -3,
-    capPerDay: 9, // max -9/ngày
-    label: 'KH "seen" tin nhưng không reply',
-  },
-  {
-    signalKey: 'short_reply',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: -2,
-    capPerDay: 6,
-    label: 'KH trả lời ngắn 1-2 từ',
-  },
-  {
-    signalKey: 'refuse_meeting',
-    dimension: 'intent',
-    ruleType: 'action',
-    delta: -10,
-    label: 'KH từ chối lịch hẹn',
-  },
-  {
-    signalKey: 'ask_competitor',
-    dimension: 'intent',
-    ruleType: 'keyword',
-    delta: -8,
-    keywords: ['bên kia giá', 'dự án khác giá', 'so sánh với'],
-    label: 'KH hỏi giá competitor',
-  },
-  {
-    signalKey: 'slow_response_self',
-    dimension: 'engagement',
-    ruleType: 'action',
-    delta: -5,
-    label: 'Sale phản hồi chậm > 24h (cảnh báo)',
-  },
+/**
+ * Quy tắc kiểu 'action' CÓ code kích (signal-detector.detectEngagementSignals + scoring-hooks
+ * onAppointmentCreate/onAppointmentComplete). Quy tắc 'action' khác không bao giờ được kích →
+ * trang Chấm điểm ẩn đi; chỉ quy tắc 'keyword' được thêm/xoá tự do.
+ */
+export const LIVE_ACTION_SIGNAL_KEYS: readonly string[] = [
+  'inbound_message', 'fast_response', 'long_message', 'voice_or_call', 'kh_initiates_after_silent',
+  'short_reply', 'slow_response_self', 'appointment_book', 'appointment_complete',
 ];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -443,10 +270,12 @@ export const DEFAULT_NBA_TEMPLATES: NbaTemplateSeed[] = [
 // ═══════════════════════════════════════════════════════════════════════════
 
 export const DEFAULT_SCORING_CONFIG = {
-  weightEngagement: 35,
-  weightIntent: 30,
-  weightFit: 15,
-  weightVelocity: 20,
+  // 2026-11-13 nhà thuốc: Phù hợp / Đà tăng nhiệt chưa có quy tắc tự động nào chạy được → 0,
+  // nếu không điểm khách cao nhất chỉ đạt 65/100 và nhóm "ưu tiên cao" không bao giờ có ai.
+  weightEngagement: 50,
+  weightIntent: 50,
+  weightFit: 0,
+  weightVelocity: 0,
   decayDay3to7: -1,
   decayDay7to14: -3,
   decayDay14to30: -5,

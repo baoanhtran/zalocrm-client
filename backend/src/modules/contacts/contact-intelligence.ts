@@ -10,7 +10,7 @@
  * (runContactIntelligence / endpoint admin) — và bản thân detectDuplicates đã được
  * siết chỉ gộp globalId+phone. Xem docs/DESIGN-DEDUPE-BANNER-TRONG-CHAT-20260616.md.
  */
-import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { logger } from '../../shared/utils/logger.js';
 import { detectDuplicates } from './duplicate-detector.js';
 import { computeAllLeadScores } from './lead-scoring.js';
@@ -29,7 +29,7 @@ async function runFullPipeline(): Promise<void> {
 
 export function startContactIntelligence(): void {
   // 02:30 UTC = 09:30 Vietnam time (UTC+7)
-  cron.schedule('30 2 * * *', async () => {
+  scheduleTracked('contact-intelligence', '30 2 * * *', async () => {
     logger.info('[intelligence] Starting scheduled lead-scoring cron (no auto-dedupe)...');
     try {
       await runScheduledPipeline();

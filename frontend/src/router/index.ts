@@ -80,7 +80,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/AppointmentsView.vue'),
     meta: { requiresAuth: true },
   },
-  // ════════ Module Báo cáo — shell + 7 màn (2026-06-17) ════════
+  // ════════ Module Báo cáo — shell + 5 màn (2026-06-17; bỏ Pipeline/Automation 2026-11-13) ════════
   {
     path: '/reports',
     component: () => import('@/views/reports/ReportsShell.vue'),
@@ -90,7 +90,6 @@ const routes: RouteRecordRaw[] = [
       { path: 'tong-quan',  name: 'Reports.Overview',   component: () => import('@/views/reports/OverviewReport.vue'),   meta: { resource: 'engagement_score' } },
       { path: 'nick',       name: 'Reports.Nick',       component: () => import('@/views/reports/NickFleetReport.vue'),  meta: { resource: 'engagement_score' } },
       { path: 'sale',       name: 'Reports.Sales',      component: () => import('@/views/reports/SalesReport.vue'),      meta: { resource: 'engagement_score' } },
-      { path: 'pipeline',   name: 'Reports.Pipeline',   component: () => import('@/views/reports/PipelineReport.vue'),   meta: { resource: 'engagement_score' } },
       { path: 'engagement', name: 'Reports.Engagement', component: () => import('@/views/reports/EngagementReport.vue'), meta: { resource: 'engagement_score' } },
       { path: 'audit',      name: 'Reports.Audit',      component: () => import('@/views/reports/AuditReport.vue'),      meta: { resource: 'engagement_score' } },
       ...eeReportsChildren,
@@ -98,12 +97,6 @@ const routes: RouteRecordRaw[] = [
   },
   // Báo cáo cơ bản cũ — giữ deep-link không gãy.
   { path: '/reports-co-ban', name: 'Reports', component: () => import('@/views/ReportsView.vue'), meta: { requiresAuth: true, resource: 'engagement_score' } },
-  {
-    path: '/analytics',
-    name: 'Analytics',
-    component: () => import('@/views/AnalyticsView.vue'),
-    meta: { requiresAuth: true, resource: 'engagement_score' },
-  },
   // ════════ NEW Settings — 6-group sidebar layout ════════
   {
     path: '/settings',
@@ -343,11 +336,8 @@ const ROUTE_TITLES: Record<string, string> = {
   'Reports.Overview': 'Báo cáo · Tổng quan điều hành',
   'Reports.Nick': 'Báo cáo · Vận hành Nick Zalo',
   'Reports.Sales': 'Báo cáo · Hiệu suất Sale & Team',
-  'Reports.Pipeline': 'Báo cáo · Pipeline & Lead Pool',
-  'Reports.Automation': 'Báo cáo · Automation & Chăm sóc',
   'Reports.Engagement': 'Báo cáo · Engagement KH',
   'Reports.Audit': 'Báo cáo · Audit & Sức khỏe hệ thống',
-  Analytics: 'Phân tích',
   CustomerActivityLog: 'Nhật ký hoạt động KH',
   ContactProfile: 'Hồ sơ khách hàng',
   StuckLeads: 'Lead bị kẹt',
@@ -373,7 +363,7 @@ const ROUTE_TITLES: Record<string, string> = {
   'Settings.Tags': 'Thẻ (tag)',
   'Settings.TagsV2': 'Thẻ (taxonomy)',
   'Settings.ZaloLabels': 'Nhãn Zalo',
-  'Settings.Scoring': 'Chấm điểm tương tác',
+  'Settings.Scoring': 'Chấm điểm khách hàng',
   'Settings.Appointments': 'Lịch hẹn & Nhắc hẹn',
   'Settings.Stuck': 'KH bị kẹt',
   'Settings.Folders': 'Thư mục',

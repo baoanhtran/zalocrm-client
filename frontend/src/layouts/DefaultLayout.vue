@@ -35,20 +35,15 @@
               <v-icon icon="mdi-chart-box-outline" size="16" class="ic-svg" />Báo cáo<span class="caret">▾</span>
             </button>
           </template>
-          <!-- Module Báo cáo 7 màn (2026-06-17) — liệt kê trực tiếp cho dễ vào. -->
+          <!-- Module Báo cáo 5 màn — liệt kê trực tiếp cho dễ vào. 2026-11-13: bỏ Pipeline & Lead Pool,
+               Automation, Phân tích nâng cao (user chốt). -->
           <v-list density="compact" min-width="236">
             <v-list-subheader>Báo cáo</v-list-subheader>
             <v-list-item to="/reports/tong-quan"  title="Tổng quan điều hành"   prepend-icon="mdi-view-dashboard-outline" />
             <v-list-item to="/reports/nick"        title="Vận hành Nick Zalo"    prepend-icon="mdi-cellphone-link" />
             <v-list-item to="/reports/sale"        title="Hiệu suất Sale & Team" prepend-icon="mdi-account-tie-outline" />
-            <!-- EE-only: Pipeline (Lead Pool) + Automation report là tính năng Extension.
-                 Ẩn ở Community (route /reports/automation do EE inject → CE không có). -->
-            <v-list-item v-if="isExtension" to="/reports/pipeline"    title="Pipeline & Lead Pool"  prepend-icon="mdi-filter-variant" />
-            <v-list-item v-if="isExtension" to="/reports/automation"  title="Automation & Chăm sóc" prepend-icon="mdi-cog-sync-outline" />
             <v-list-item to="/reports/engagement"  title="Engagement KH"         prepend-icon="mdi-fire" />
             <v-list-item to="/reports/audit"       title="Audit & Sức khỏe HT"   prepend-icon="mdi-shield-check-outline" />
-            <v-divider />
-            <v-list-item to="/analytics" title="Phân tích nâng cao" prepend-icon="mdi-chart-line" />
           </v-list>
         </v-menu>
 
@@ -343,9 +338,9 @@ function isActive(tab: NavTab): boolean {
 const isSettingsActive = computed(() =>
   route.path === '/settings' || route.path.startsWith('/settings/'),
 );
-// Báo cáo dropdown active khi ở /analytics hoặc /reports
+// Báo cáo dropdown active khi ở /reports
 const isReportsActive = computed(
-  () => route.path.startsWith('/analytics') || route.path.startsWith('/reports'),
+  () => route.path.startsWith('/reports'),
 );
 
 // Workspace selector đã ẩn ở Variant A 2026-05-28 (single-tenant chưa cần switch).

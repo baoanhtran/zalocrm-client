@@ -143,3 +143,12 @@ export async function stopGroupScanWorker(): Promise<void> {
     connection = null;
   }
 }
+
+/** Số việc trong hàng đợi quét nhóm — cho báo cáo Audit (2026-11-13). Lỗi Redis → null. */
+export async function getGroupScanQueueCounts(): Promise<Record<string, number> | null> {
+  try {
+    return await getQueue().getJobCounts('waiting', 'active', 'delayed', 'failed');
+  } catch {
+    return null;
+  }
+}

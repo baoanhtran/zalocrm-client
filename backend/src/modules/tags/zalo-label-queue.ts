@@ -115,3 +115,14 @@ export async function stopZaloLabelQueue(): Promise<void> {
   redisConn?.disconnect();
   redisConn = null;
 }
+
+/** Số việc trong hàng đợi đồng bộ nhãn Zalo — cho báo cáo Audit (2026-11-13). Không có Redis → null. */
+export async function getZaloLabelQueueCounts(): Promise<Record<string, number> | null> {
+  const q = getZaloLabelQueue();
+  if (!q) return null;
+  try {
+    return await q.getJobCounts('waiting', 'active', 'delayed', 'failed');
+  } catch {
+    return null;
+  }
+}

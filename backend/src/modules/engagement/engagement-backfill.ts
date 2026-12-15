@@ -14,6 +14,8 @@
 import { prisma } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
 import { computeDailyIntensity, recomputeContactEngagement, parseCallMeta } from './engagement-service.js';
+import { vnDayKey, vnDayRange } from '../../shared/utils/vn-time.js';
+import { getScoringConfig } from '../scoring/config-cache.js';
 
 interface BackfillOptions {
   orgId: string;
@@ -27,9 +29,6 @@ interface BackfillResult {
   durationMs: number;
 }
 
-function toUtcDay(d: Date): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-}
 
 // Phải đồng bộ với engagement-service.ts (anh chốt mở rộng 2026-05-21):
 // "File/ảnh/video" bao gồm thoại, vị trí, đính kèm danh thiếp, sticker, ...
@@ -41,9 +40,9 @@ const VOICE_TYPES = new Set(['voice', 'audio']);
 
 export async function runBackfill(opts: BackfillOptions): Promise<BackfillResult> {
   const start = Date.now();
-  const since = new Date();
-  since.setUTCHours(0, 0, 0, 0);
-  since.setUTCDate(since.getUTCDate() - (opts.days - 1));
+  // Ngày theo giờ VN (khớp contact_engagement_daily.date — 2026-11-13).
+  const since = new Date(vnDayRange().today.getTime() - (opts.days - 1) * 86_400_000);
+  const weights = (await getScoringConfig(opts.orgId)).engagement.weights;
 
   logger.info('[engagement-backfill] start', { orgId: opts.orgId, days: opts.days, since: since.toISOString() });
 
@@ -89,8 +88,7 @@ export async function runBackfill(opts: BackfillOptions): Promise<BackfillResult
   for (const m of messages) {
     const contactId = m.conversation?.contactId;
     if (!contactId) continue;
-    const day = toUtcDay(m.sentAt);
-    const dateKey = day.toISOString().slice(0, 10);
+    const dateKey = vnDayKey(m.sentAt);
 
     let perContact = buckets.get(contactId);
     if (!perContact) {
@@ -182,7 +180,7 @@ export async function runBackfill(opts: BackfillOptions): Promise<BackfillResult
         missedCallCount: row.missedCallCount,
         quoteReplyCount: row.quoteReplyCount,
         customerInitiated: row.customerInitiated,
-      });
+      }, weights);
 
       await prisma.contactEngagementDaily.upsert({
         where: { orgId_contactId_date: { orgId: opts.orgId, contactId, date } },

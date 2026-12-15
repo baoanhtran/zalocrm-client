@@ -13,8 +13,8 @@
         <div>
           <div class="rpt-h1">Vận hành Nick Zalo</div>
           <div class="rpt-sub">
-            Sức khỏe đội nick trong một màn: nick nào sắp bị ban, cần re-login hay cạn quota,
-            và bot đã gửi bao nhiêu tin. Theo dõi rủi ro để xử lý kịp thời.
+            Sức khỏe đội nick trong một màn: nick nào mất kết nối, cần đăng nhập lại hay sắp cạn
+            giới hạn gửi. Theo dõi rủi ro để xử lý kịp thời.
           </div>
         </div>
       </div>
@@ -44,7 +44,7 @@
 
     <template v-else-if="data">
       <!-- KPI ROW 1 -->
-      <div class="grid g-4" style="margin-bottom:14px">
+      <div class="grid g-3" style="margin-bottom:14px">
         <div class="kpi">
           <div class="top"><span class="label">Tổng nick</span><span class="kic"><v-icon icon="mdi-cellphone-link" size="18" /></span></div>
           <div class="val">{{ n(k.total) }}</div>
@@ -54,31 +54,27 @@
           <div class="val">{{ n(k.online) }}<span class="u">/ {{ n(k.total) }}</span></div>
         </div>
         <div class="kpi accent-danger">
-          <div class="top"><span class="label">Cần re-login</span><span class="kic"><v-icon icon="mdi-cellphone-remove" size="18" /></span></div>
+          <div class="top"><span class="label">Cần đăng nhập lại</span><span class="kic"><v-icon icon="mdi-cellphone-remove" size="18" /></span></div>
           <div class="val">{{ n(k.needRelogin) }}</div>
-        </div>
-        <div class="kpi">
-          <div class="top"><span class="label">Tin bot hôm nay</span><span class="kic"><v-icon icon="mdi-robot-outline" size="18" /></span></div>
-          <div class="val">{{ n(k.msgByBotToday) }}</div>
         </div>
       </div>
 
       <!-- KPI ROW 2 -->
       <div class="grid g-4" style="margin-bottom:18px">
         <div class="kpi accent-ok">
-          <div class="top"><span class="label">Uptime đội TB</span><span class="kic"><v-icon icon="mdi-pulse" size="18" /></span></div>
+          <div class="top"><span class="label">Online 7 ngày (TB)</span><span class="kic"><v-icon icon="mdi-pulse" size="18" /></span></div>
           <div class="val">{{ n(k.uptimeTeamAvg) }}<span class="u">%</span></div>
         </div>
         <div class="kpi">
-          <div class="top"><span class="label">Kết bạn TB</span><span class="kic"><v-icon icon="mdi-account-check-outline" size="18" /></span></div>
+          <div class="top"><span class="label">Kết bạn được chấp nhận</span><span class="kic"><v-icon icon="mdi-account-check-outline" size="18" /></span></div>
           <div class="val">{{ n(k.friendAcceptAvg) }}<span class="u">%</span></div>
         </div>
         <div class="kpi accent-warn">
-          <div class="top"><span class="label">SDK dùng TB</span><span class="kic"><v-icon icon="mdi-gauge" size="18" /></span></div>
+          <div class="top"><span class="label">Giới hạn gửi tin đã dùng (TB)</span><span class="kic"><v-icon icon="mdi-gauge" size="18" /></span></div>
           <div class="val">{{ n(k.sdkUsedAvgPct) }}<span class="u">%</span></div>
         </div>
         <div class="kpi">
-          <div class="top"><span class="label">Tìm SĐT found</span><span class="kic"><v-icon icon="mdi-phone-find-outline" size="18" /></span></div>
+          <div class="top"><span class="label">Tìm SĐT thấy Zalo</span><span class="kic"><v-icon icon="mdi-card-account-phone-outline" size="18" /></span></div>
           <div class="val">{{ n(k.phoneFoundPct) }}<span class="u">%</span></div>
         </div>
       </div>
@@ -108,10 +104,10 @@
               <tr>
                 <th>Nick</th>
                 <th>Trạng thái</th>
-                <th>Uptime 7d</th>
-                <th class="num">Tin nay (KH / bot)</th>
-                <th>Kết bạn</th>
-                <th>SDK cap</th>
+                <th>Online 7 ngày</th>
+                <th class="num">Tin gửi hôm nay</th>
+                <th>Kết bạn (gửi → nhận)</th>
+                <th>Giới hạn gửi hôm nay</th>
                 <th class="num">Tìm SĐT</th>
               </tr>
             </thead>
@@ -125,13 +121,13 @@
                     <span class="av" :style="{ background: avColor(nk.name || nk.ownerName) }">{{ initials(nk.name) }}</span>
                     <div>
                       {{ nk.name || '—' }}
-                      <div class="sub">Owner: {{ nk.ownerName || '—' }}</div>
+                      <div class="sub">Chủ nick: {{ nk.ownerName || '—' }}</div>
                     </div>
                   </div>
                 </td>
                 <td>
                   <span class="dot" :class="statusClass(nk.status)"></span>
-                  <span class="pill" :class="statusClass(nk.status)">{{ statusLabel(nk.status) }}</span>
+                  <span class="pill" :class="statusClass(nk.status)">{{ nk.statusLabel || statusLabel(nk.status) }}</span>
                 </td>
                 <td>
                   <div style="display:flex;align-items:center;gap:8px">
@@ -141,7 +137,7 @@
                     <span class="b">{{ n(nk.uptime7d) }}%</span>
                   </div>
                 </td>
-                <td class="num">{{ n(nk.msgUser) }} / {{ n(nk.msgBot) }}</td>
+                <td class="num">{{ n(nk.msgUser) }}</td>
                 <td>
                   <span v-if="nk.friendSent" class="pill" :class="friendClass(nk.friendAcceptPct)">
                     {{ n(nk.friendSent) }} → {{ n(nk.friendAcceptPct) }}%
@@ -171,8 +167,8 @@
         <!-- HEATMAP -->
         <div class="card">
           <div class="card-h">
-            <div class="t"><v-icon icon="mdi-calendar-check-outline" size="18" /> Uptime 7 ngày</div>
-            <div class="meta">% online theo ngày</div>
+            <div class="t"><v-icon icon="mdi-calendar-check-outline" size="18" /> Online 7 ngày</div>
+            <div class="meta">Ô đậm = ngày nick có kết nối · mới nhất bên phải</div>
           </div>
           <div class="card-b">
             <div v-if="uptimeHeat.length" class="heat h7">
@@ -193,8 +189,8 @@
         <!-- SDK BY TYPE -->
         <div class="card">
           <div class="card-h">
-            <div class="t"><v-icon icon="mdi-gauge" size="18" /> Dùng SDK theo loại</div>
-            <div class="meta">% giới hạn ngày</div>
+            <div class="t"><v-icon icon="mdi-gauge" size="18" /> Giới hạn thao tác hôm nay theo loại</div>
+            <div class="meta">% trần ngày · đặt lại lúc 7h sáng</div>
           </div>
           <div class="card-b">
             <div v-if="sdkByCategory.length" style="display:flex;flex-direction:column;gap:16px">
@@ -203,10 +199,10 @@
                   <span class="b">{{ c.category }}</span>
                   <span class="muted">{{ n(c.usedPct) }}%</span>
                 </div>
-                <div class="bar" :class="barClass(c.usedPct)"><i :style="{ width: pct(c.usedPct) }"></i></div>
+                <div class="bar" :class="usageClass(c.usedPct)"><i :style="{ width: pct(c.usedPct) }"></i></div>
               </div>
             </div>
-            <div v-else class="rk-empty">Chưa có dữ liệu SDK.</div>
+            <div v-else class="rk-empty">Hôm nay chưa dùng thao tác nào.</div>
           </div>
         </div>
       </div>
@@ -238,7 +234,7 @@ const uptimeHeat = computed<any[]>(() => data.value?.uptimeHeat ?? []);
 const sdkByCategory = computed<any[]>(() => data.value?.sdkByCategory ?? []);
 
 function pad(d: Date) {
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 function rangeDates() {
   const to = new Date();
@@ -298,17 +294,14 @@ function days7(days: any): boolean[] {
 // ---- status / color classes ----
 function statusClass(status: string): string {
   const s = (status || '').toLowerCase();
-  if (s.includes('online') || s === 'ok') return 'ok';
-  if (s.includes('idle') || s.includes('rảnh') || s.includes('ranh')) return 'idle';
-  if (s.includes('warn')) return 'warn';
+  if (s === 'connected') return 'ok';
+  if (s === 'connecting' || s === 'qr_pending') return 'warn';
   return 'danger';
 }
 function statusLabel(status: string): string {
   const s = (status || '').toLowerCase();
-  if (s.includes('online') || s === 'ok') return 'Online';
-  if (s.includes('idle') || s.includes('rảnh') || s.includes('ranh')) return 'Rảnh';
-  if (s.includes('warn')) return 'Cảnh báo';
-  if (s.includes('disconnect') || s.includes('relogin') || s.includes('offline')) return 'Mất kết nối';
+  if (s === 'connected') return 'Đang kết nối';
+  if (s === 'disconnected') return 'Mất kết nối';
   return status || '—';
 }
 function barClass(v: any): string {
@@ -316,6 +309,13 @@ function barClass(v: any): string {
   if (num >= 90) return 'ok';
   if (num >= 70) return 'warn';
   return 'danger';
+}
+/** Thanh "đã dùng giới hạn": càng cao càng nguy (ngược với barClass của uptime). */
+function usageClass(p: any): string {
+  const num = Number(p) || 0;
+  if (num >= 85) return 'danger';
+  if (num >= 70) return 'warn';
+  return '';
 }
 function sdkClass(used: any, cap: any): string {
   const u = Number(used) || 0;

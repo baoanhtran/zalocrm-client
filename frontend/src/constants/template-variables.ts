@@ -53,7 +53,7 @@ export const TEMPLATE_VARIABLES: TemplateVariable[] = [
   { code: '{nick_status}',label: 'Trạng thái KH (nick này)',icon: 'mdi-flag',              group: 'kh',   example: 'Tiếp cận',      cat: 'pernick' },
   { code: '{source}',     label: 'Nguồn khách',            icon: 'mdi-source-branch',      group: 'kh',   example: 'Facebook Ads',  cat: 'Pipeline / CRM' },
   { code: '{next_appt}',  label: 'Lịch hẹn kế',            icon: 'mdi-calendar-clock',     group: 'kh',   example: '18/06 14:00',   cat: 'Pipeline / CRM' },
-  { code: '{score}',      label: 'Lead score',             icon: 'mdi-star-outline',       group: 'kh',   example: '86',            cat: 'Pipeline / CRM' },
+  { code: '{score}',      label: 'Điểm khách',             icon: 'mdi-star-outline',       group: 'kh',   example: '86',            cat: 'Pipeline / CRM' },
   // ── Hoạt động & tương tác ──
   { code: '{first_active}',label: 'Ngày active đầu',        icon: 'mdi-calendar-start',     group: 'kh',   example: '02/05/2026',    cat: 'Hoạt động' },
   { code: '{last_active}', label: 'Ngày active cuối',       icon: 'mdi-calendar-end',       group: 'kh',   example: '17/06/2026',    cat: 'Hoạt động' },

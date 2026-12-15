@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Nguyễn Tiến Lộc
+/**
+ * won-status.ts — trạng thái nào tính là "Chốt" (khách đã mua). Dùng chung cho Dashboard
+ * và mọi báo cáo, thay các đoạn lặp `name.includes('Chốt')` rải rác.
+ *
+ * Luật (2026-11-13): trạng thái KẾT THÚC (isTerminal) có thứ tự CAO HƠN trạng thái mặc định
+ * (isDefault, thường là "Mới"). Bộ mặc định: Mất(1), Thất Bại(2) < Mới(3) < … < Chốt(8) →
+ * chỉ "Chốt" là chốt, còn Mất/Thất Bại là kết thúc kiểu thua. Đổi tên trạng thái vẫn đúng.
+ * Không có trạng thái mặc định (hoặc không trạng thái kết thúc nào đứng trên nó) → dự phòng
+ * theo tên có chữ "chốt".
+ */
+import { prisma } from '../../shared/database/prisma-client.js';
+
+export interface StatusLite {
+  id: string;
+  name: string;
+  order: number;
+  isTerminal: boolean;
+  isDefault: boolean;
+}
+
+export function pickWonStatusIds(statuses: StatusLite[]): string[] {
+  const def = statuses.find((s) => s.isDefault);
+  if (def) {
+    const above = statuses.filter((s) => s.isTerminal && s.order > def.order).map((s) => s.id);
+    if (above.length > 0) return above;
+  }
+  return statuses
+    .filter((s) => s.isTerminal && s.name.toLocaleLowerCase('vi').includes('chốt'))
+    .map((s) => s.id);
+}
+
+export async function getWonStatusIds(orgId: string): Promise<string[]> {
+  const statuses = await prisma.status.findMany({
+    where: { orgId },
+    select: { id: true, name: true, order: true, isTerminal: true, isDefault: true },
+  });
+  return pickWonStatusIds(statuses);
+}
+
+/** Prisma không nhận `in: []` an toàn cho mọi engine — dùng id giả để ra 0 kết quả. */
+export function idsOrNone(ids: string[]): string[] {
+  return ids.length > 0 ? ids : ['__none__'];
+}

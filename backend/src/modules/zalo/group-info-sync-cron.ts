@@ -22,6 +22,7 @@
  * Errors per-group/per-account catch để 1 nhóm lỗi không break vòng lặp.
  */
 import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
 import { runSystemQuery, withTenant } from '../../shared/tenant/tenant-context.js';
@@ -46,7 +47,7 @@ export function startGroupInfoSyncCron(): void {
     logger.info('[group-info-sync-cron] Already started, skipping');
     return;
   }
-  cronTask = cron.schedule(CRON_SCHEDULE, async () => {
+  cronTask = scheduleTracked('group-info-sync', CRON_SCHEDULE, async () => {
     if (cronRunning) {
       logger.warn('[group-info-sync-cron] Previous cycle still running, skipping this tick');
       return;

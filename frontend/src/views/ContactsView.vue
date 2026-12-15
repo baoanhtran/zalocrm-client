@@ -168,7 +168,7 @@
         </select>
       </div>
       <div class="adv-group adv-inline">
-        <label>Lead score</label>
+        <label>Điểm khách</label>
         <div class="adv-row">
           <input type="number" v-model.number="filters.scoreMin" min="0" max="100" placeholder="Min" class="score-input-mini" @change="fetchContacts" />
           <span class="dash">—</span>

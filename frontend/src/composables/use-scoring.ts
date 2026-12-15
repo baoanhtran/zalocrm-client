@@ -87,6 +87,54 @@ export interface ScoringConfig {
   autoPromote: boolean;
   stuckDetectionEnabled: boolean;
   explainabilityEnabled: boolean;
+  /** 2026-11-13 — điểm tương tác/ngày + ngưỡng nhãn nóng/nguội (backend engagement-config.ts). */
+  engagement: EngagementConfig;
+}
+
+export interface EngagementWeights {
+  call: number;
+  reaction: number;
+  voiceMsg: number;
+  quoteReply: number;
+  customerInitiated: number;
+  mediaShare: number;
+  missedCall: number;
+  inboundMsg: number;
+  outboundMsg: number;
+}
+
+export interface EngagementThresholds {
+  noiseMinActiveDays: number;
+  noiseMinTotal: number;
+  coldAvgBelow: number;
+  coolingTrendAtMost: number;
+  championAvgAtLeast: number;
+  hotTrendAtLeast: number;
+  hotWeekAvgAtLeast: number;
+}
+
+export interface EngagementConfig {
+  weights: EngagementWeights;
+  thresholds: EngagementThresholds;
+}
+
+export interface EngagementRecomputeStatus {
+  running: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  result: Record<string, number> | null;
+  error: string | null;
+}
+
+/** Dữ liệu sửa/thêm quy tắc (backend kiểm lại — rule-validation.ts). */
+export interface SignalRuleInput {
+  label?: string;
+  delta?: number;
+  capPerDay?: number | null;
+  capTotal?: number | null;
+  keywords?: string[];
+  enabled?: boolean;
+  dimension?: 'engagement' | 'intent';
 }
 
 export interface SignalRule {
@@ -143,8 +191,10 @@ export function useScoring() {
     autoPromote: boolean;
     stuckDetectionEnabled: boolean;
     explainabilityEnabled: boolean;
-  }>): Promise<void> {
-    await api.put('/scoring/config', body);
+    engagement: EngagementConfig;
+  }>): Promise<ScoringConfig & { engagementRecompute: EngagementRecomputeStatus | null }> {
+    const res = await api.put('/scoring/config', body);
+    return res.data;
   }
 
   async function getSignalRules(): Promise<SignalRule[]> {
@@ -152,8 +202,29 @@ export function useScoring() {
     return res.data;
   }
 
-  async function updateSignalRule(id: string, body: Partial<SignalRule>): Promise<void> {
-    await api.put(`/scoring/rules/${id}`, body);
+  async function updateSignalRule(id: string, body: SignalRuleInput): Promise<SignalRule> {
+    const res = await api.put(`/scoring/rules/${id}`, body);
+    return res.data;
+  }
+
+  async function createSignalRule(body: SignalRuleInput): Promise<SignalRule> {
+    const res = await api.post('/scoring/rules', body);
+    return res.data;
+  }
+
+  async function deleteSignalRule(id: string): Promise<void> {
+    await api.delete(`/scoring/rules/${id}`);
+  }
+
+  /** Khôi phục bộ quy tắc mặc định (thay toàn bộ quy tắc + trọng số + cấu hình tương tác). */
+  async function resetDefaults(): Promise<{ rulesCreated: number; engagementRecompute: EngagementRecomputeStatus }> {
+    const res = await api.post('/scoring/reset-defaults');
+    return res.data;
+  }
+
+  async function getEngagementRecomputeStatus(): Promise<EngagementRecomputeStatus> {
+    const res = await api.get('/scoring/engagement-recompute');
+    return res.data;
   }
 
   async function getStageTransitions() {
@@ -200,6 +271,10 @@ export function useScoring() {
     updateScoringConfig,
     getSignalRules,
     updateSignalRule,
+    createSignalRule,
+    deleteSignalRule,
+    resetDefaults,
+    getEngagementRecomputeStatus,
     getStageTransitions,
     getStuckThresholds,
     getNbaTemplates,

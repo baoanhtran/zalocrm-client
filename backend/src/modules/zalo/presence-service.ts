@@ -17,6 +17,7 @@
  * status sharing — store `null` lastOnline in that case.
  */
 import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import type { Server } from 'socket.io';
 import { zaloOps } from '../../shared/zalo-operations.js';
 import { prisma } from '../../shared/database/prisma-client.js';
@@ -132,7 +133,7 @@ export function startPresenceCron(io: Server | null): void {
   ioRef = io;
 
   // Mỗi 5 phút — bulk refresh all connected accounts
-  cronJob = cron.schedule('*/5 * * * *', async () => {
+  cronJob = scheduleTracked('presence', '*/5 * * * *', async () => {
     // Cross-org sweep (mọi account connected mọi org) → runSystemQuery.
     const accounts = await runSystemQuery(() =>
       prisma.zaloAccount.findMany({

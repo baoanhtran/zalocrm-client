@@ -47,11 +47,11 @@ export const AUTO_TAG_DISPLAY: Record<string, AutoTagDef> = {
   },
   ready: {
     icon: '💯', label: 'Sẵn sàng chốt', color: '#059669',
-    tooltip: '💯 Sẵn sàng chốt — Lead score ≥ 80. Push proposal/booking ngay.',
+    tooltip: '💯 Sẵn sàng chốt — Điểm khách ≥ 80. Tư vấn chốt đơn ngay.',
   },
   atrisk: {
     icon: '🚧', label: 'Có nguy cơ', color: '#DC2626',
-    tooltip: '🚧 Có nguy cơ — Lead score giảm > 20 điểm trong 7 ngày. Engagement xuống, can thiệp giữ chân.',
+    tooltip: '🚧 Có nguy cơ — Điểm khách giảm > 20 điểm trong 7 ngày. Engagement xuống, can thiệp giữ chân.',
   },
   'has-appointment': {
     icon: '📅', label: 'Có lịch hẹn', color: '#7C3AED',

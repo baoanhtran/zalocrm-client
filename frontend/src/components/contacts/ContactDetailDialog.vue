@@ -130,11 +130,14 @@
               </v-col>
 
               <v-col cols="12" sm="6">
+                <!-- 2026-11-13: trạng thái THẬT (bảng statuses, ghi statusId) — trước đây là danh sách cũ
+                     Mới/Đã liên hệ/Quan tâm/Chuyển đổi/Mất ghi vào cột status kiểu cũ, lệch với
+                     trạng thái nhân viên chọn trong chat và với Dashboard/Báo cáo. -->
                 <v-select
-                  v-model="form.status"
-                  :items="STATUS_OPTIONS"
-                  item-title="text"
-                  item-value="value"
+                  v-model="form.statusId"
+                  :items="statusOptions"
+                  item-title="name"
+                  item-value="id"
                   label="Trạng thái"
                   clearable
                 />
@@ -486,7 +489,7 @@
                 </v-col>
                 <v-col cols="6" sm="3">
                   <v-card variant="tonal" color="success" class="text-center pa-2">
-                    <div class="text-caption">Lead score</div>
+                    <div class="text-caption">Điểm khách</div>
                     <div class="text-h6">{{ contact.leadScore ?? 0 }}</div>
                   </v-card>
                 </v-col>
@@ -710,7 +713,6 @@ import { formatInOrgTz } from '@/composables/use-org-timezone';
 import AppointmentEditor from '@/components/appointments/AppointmentEditor.vue';
 import {
   SOURCE_OPTIONS,
-  STATUS_OPTIONS,
   GENDER_OPTIONS,
   INCOME_RANGE_OPTIONS,
   CONSENT_OPTIONS,
@@ -759,7 +761,7 @@ interface FormState {
   phone3: string;
   email: string;
   source: string;
-  status: string;
+  statusId: string;
   nextAppointmentDate: string;
   firstContactDate: string;
   notes: string;
@@ -792,7 +794,7 @@ function emptyForm(): FormState {
     phone3: '',
     email: '',
     source: '',
-    status: '',
+    statusId: '',
     nextAppointmentDate: '',
     firstContactDate: '',
     notes: '',
@@ -815,6 +817,14 @@ function emptyForm(): FormState {
 }
 
 const form = ref<FormState>(emptyForm());
+
+// Danh sách trạng thái thật của tổ chức (Cài đặt → Trạng thái), theo thứ tự.
+const statusOptions = ref<Array<{ id: string; name: string }>>([]);
+void api.get<{ statuses: Array<{ id: string; name: string; order: number }> }>('/settings/statuses')
+  .then((res) => {
+    statusOptions.value = [...(res.data.statuses ?? [])].sort((a, b) => a.order - b.order);
+  })
+  .catch(() => { statusOptions.value = []; });
 
 // Attempts on activity tab
 const attempts = ref<Array<{
@@ -945,7 +955,7 @@ const FIELD_WEIGHTS: Array<{ key: keyof FormState; label: string; weight: number
   { key: 'email', label: 'Email', weight: 8 },
   { key: 'occupation', label: 'Nghề', weight: 7 },
   { key: 'addressLine', label: 'Địa chỉ', weight: 8 },
-  { key: 'status', label: 'Trạng thái', weight: 7 },
+  { key: 'statusId', label: 'Trạng thái', weight: 7 },
 ];
 
 const profileCompletionPct = computed(() => {
@@ -991,7 +1001,7 @@ watch(() => props.contact, (c) => {
       phone3: c.phone3 ?? '',
       email: c.email ?? '',
       source: c.source ?? '',
-      status: c.status ?? '',
+      statusId: c.statusId ?? '',
       nextAppointmentDate: c.nextAppointment
         ? new Date(c.nextAppointment).toISOString().split('T')[0]
         : '',
@@ -1091,7 +1101,8 @@ async function onSave() {
     phone3: form.value.phone3 || null,
     email: form.value.email || null,
     source: form.value.source || null,
-    status: form.value.status || null,
+    // Chỉ gửi khi đổi: tránh lỡ xoá trạng thái nếu danh sách trạng thái chưa tải kịp.
+    ...((form.value.statusId || null) !== (props.contact?.statusId ?? null) ? { statusId: form.value.statusId || null } : {}),
     nextAppointment: form.value.nextAppointmentDate
       ? new Date(form.value.nextAppointmentDate + 'T00:00:00').toISOString()
       : null,

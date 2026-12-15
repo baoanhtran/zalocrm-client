@@ -2,46 +2,15 @@
 <!-- Copyright (C) 2026 Nguyễn Tiến Lộc -->
 <script setup lang="ts">
 import { api } from '@/api'
-import { ref, onMounted, computed, watch } from 'vue'
-
-type Range = 'today' | '24h' | '7d' | '30d'
+import { ref, onMounted, computed } from 'vue'
 
 const data = ref<any>(null)
 const loading = ref(true)
-const range = ref<Range>('30d')
-
-const rangeBtns: { key: Range; label: string }[] = [
-  { key: 'today', label: 'Hôm nay' },
-  { key: '24h', label: '24 giờ' },
-  { key: '7d', label: '7 ngày' },
-  { key: '30d', label: '30 ngày' },
-]
-
-function ymd(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-function rangeDates(r: Range): { from: string; to: string } {
-  const to = new Date()
-  const from = new Date()
-  if (r === 'today' || r === '24h') {
-    // from = today
-  } else if (r === '7d') {
-    from.setDate(from.getDate() - 6)
-  } else {
-    from.setDate(from.getDate() - 29)
-  }
-  return { from: ymd(from), to: ymd(to) }
-}
 
 async function load() {
   loading.value = true
   try {
-    const { from, to } = rangeDates(range.value)
-    data.value = (await api.get('/reports/audit', { params: { from, to } })).data
+    data.value = (await api.get('/reports/audit')).data
   } catch {
     // keep last data / null on failure
   } finally {
@@ -50,18 +19,11 @@ async function load() {
 }
 
 onMounted(load)
-watch(range, load)
 
 // ---- helpers --------------------------------------------------------------
 function n(v: any): string {
   const num = Number(v)
   return Number.isFinite(num) ? num.toLocaleString('vi-VN') : '0'
-}
-
-function pct(v: any): string {
-  const num = Number(v)
-  if (!Number.isFinite(num)) return '0'
-  return num.toLocaleString('vi-VN', { minimumFractionDigits: 0, maximumFractionDigits: 1 })
 }
 
 // ISO ts → "HH:mm DD/MM" in Asia/Ho_Chi_Minh
@@ -108,6 +70,25 @@ const health = computed<any>(() => data.value?.systemHealth ?? {})
 
 const cronJobs = computed<any[]>(() => health.value?.cronJobs ?? [])
 const cronOkCount = computed<number>(() => cronJobs.value.filter((c: any) => c?.ok).length)
+const failedJobs = computed<any[]>(() => health.value?.failedJobs ?? [])
+
+const CRON_STATE: Record<string, { label: string; cls: string }> = {
+  ok: { label: 'OK', cls: 'ok' },
+  pending: { label: 'Chờ chạy', cls: '' },
+  late: { label: 'Trễ', cls: 'warn' },
+  failed: { label: 'Lỗi', cls: 'danger' },
+}
+function cronState(c: any) {
+  return CRON_STATE[c?.state] ?? CRON_STATE.pending
+}
+function ago(min: any): string {
+  const m = Number(min)
+  if (!Number.isFinite(m)) return 'chưa chạy lần nào'
+  if (m < 1) return 'vừa chạy'
+  if (m < 60) return `chạy ${m} phút trước`
+  if (m < 1440) return `chạy ${Math.round(m / 60)} giờ trước`
+  return `chạy ${Math.round(m / 1440)} ngày trước`
+}
 
 const queues = computed<any[]>(() => health.value?.queues ?? [])
 const queueMax = computed<number>(() => {
@@ -127,18 +108,6 @@ function queueBarClass(depth: any): string {
   return 'bar'
 }
 
-const errorBreakdown = computed<any[]>(() => health.value?.errorBreakdown ?? [])
-function errBarClass(category?: string): string {
-  const c = String(category || '').toLowerCase()
-  if (c === 'throttle') return 'bar danger'
-  if (c === 'capacity') return 'bar warn'
-  return 'bar'
-}
-function errW(p: any): string {
-  const num = Number(p)
-  if (!Number.isFinite(num)) return '0%'
-  return `${Math.max(0, Math.min(100, num))}%`
-}
 
 const activity = computed<any[]>(() => data.value?.activity ?? [])
 function categoryPill(category?: string): string {
@@ -171,7 +140,7 @@ function disconnectDot(reason?: string): string {
         <div>
           <div class="rpt-h1">Audit &amp; Sức khỏe hệ thống</div>
           <div class="rpt-sub">
-            Ai đổi gì (nhật ký thay đổi) và hệ thống có sự cố không: cron, hàng đợi, nick mất kết nối, lỗi automation.
+            Ai đổi gì (nhật ký thay đổi) và hệ thống có sự cố không: tác vụ định kỳ, hàng đợi, nick mất kết nối.
           </div>
         </div>
       </div>
@@ -179,21 +148,6 @@ function disconnectDot(reason?: string): string {
         <button class="rk-btn ghost" @click="load">
           <v-icon icon="mdi-refresh" size="16" /> Làm mới
         </button>
-        <button class="rk-btn" disabled>
-          <v-icon icon="mdi-file-excel-outline" size="16" /> Xuất Excel
-        </button>
-      </div>
-    </div>
-
-    <!-- FILTERS -->
-    <div class="rpt-filters">
-      <div class="seg">
-        <button
-          v-for="b in rangeBtns"
-          :key="b.key"
-          :class="{ on: range === b.key }"
-          @click="range = b.key"
-        >{{ b.label }}</button>
       </div>
     </div>
 
@@ -211,15 +165,15 @@ function disconnectDot(reason?: string): string {
           <div class="delta flat"><v-icon icon="mdi-format-list-checks" size="13" /> Nhật ký hoạt động</div>
         </div>
         <div class="kpi accent-ok">
-          <div class="top"><span class="label">Cron OK</span><span class="kic"><v-icon icon="mdi-clock-check-outline" size="18" /></span></div>
+          <div class="top"><span class="label">Tác vụ định kỳ OK</span><span class="kic"><v-icon icon="mdi-clock-check-outline" size="18" /></span></div>
           <div class="val">{{ n(kpis.cronOk) }}<span class="u">/ {{ n(kpis.cronTotal) }}</span></div>
           <div class="delta flat">
             <v-icon icon="mdi-circle-medium" size="13" />
-            {{ Math.max(0, (Number(kpis.cronTotal) || 0) - (Number(kpis.cronOk) || 0)) }} job trễ lịch
+            {{ Math.max(0, (Number(kpis.cronTotal) || 0) - (Number(kpis.cronOk) || 0)) }} tác vụ trễ hoặc lỗi
           </div>
         </div>
         <div class="kpi accent-warn">
-          <div class="top"><span class="label">Queue đang chờ</span><span class="kic"><v-icon icon="mdi-tray-full" size="18" /></span></div>
+          <div class="top"><span class="label">Hàng đợi đang chờ</span><span class="kic"><v-icon icon="mdi-tray-full" size="18" /></span></div>
           <div class="val">{{ n(kpis.queueWaiting) }}</div>
           <div class="delta flat"><v-icon icon="mdi-circle-medium" size="13" /> Đang xử lý nền</div>
         </div>
@@ -242,7 +196,7 @@ function disconnectDot(reason?: string): string {
             <!-- (a) Cron jobs -->
             <div class="card" style="box-shadow:none">
               <div class="card-h" style="padding:11px 14px">
-                <div class="t" style="font-size:13px"><v-icon icon="mdi-clock-outline" size="16" /> Cron jobs</div>
+                <div class="t" style="font-size:13px"><v-icon icon="mdi-clock-outline" size="16" /> Tác vụ định kỳ</div>
                 <div class="meta">{{ cronOkCount }}/{{ cronJobs.length }} OK</div>
               </div>
               <div class="card-b" style="padding:6px 14px 12px">
@@ -253,17 +207,17 @@ function disconnectDot(reason?: string): string {
                     style="display:flex;align-items:center;gap:9px;padding:8px 0"
                     :style="i < cronJobs.length - 1 ? 'border-bottom:1px solid var(--rk-hairline)' : ''"
                   >
-                    <span class="dot" :class="c?.ok ? 'ok' : 'warn'"></span>
+                    <span class="dot" :class="cronState(c).cls || 'idle'"></span>
                     <div style="flex:1">
                       <div class="b" style="font-size:12.5px;color:var(--rk-ink)">{{ c?.name || '—' }}</div>
                       <div class="sub" style="font-size:11px;color:var(--rk-faint)">
-                        {{ c?.lastRunMinAgo != null ? `chạy ${n(c.lastRunMinAgo)} phút trước` : '—' }}
+                        {{ ago(c?.lastRunMinAgo ?? NaN) }}
                       </div>
                     </div>
-                    <span class="pill" :class="c?.ok ? 'ok' : 'warn'">{{ c?.ok ? 'OK' : 'Trễ' }}</span>
+                    <span class="pill" :class="cronState(c).cls">{{ cronState(c).label }}</span>
                   </div>
                 </template>
-                <div v-else class="rk-empty">Chưa có dữ liệu cron</div>
+                <div v-else class="rk-empty">Chưa có tác vụ</div>
               </div>
             </div>
 
@@ -283,8 +237,9 @@ function disconnectDot(reason?: string): string {
                   >
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
                       <span class="b" style="font-size:12.5px;color:var(--rk-ink)">{{ q?.name || '—' }}</span>
-                      <span class="b" style="font-size:12.5px;color:var(--rk-ink);font-variant-numeric:tabular-nums">{{ n(q?.depth) }}</span>
+                      <span class="b" style="font-size:12.5px;color:var(--rk-ink);font-variant-numeric:tabular-nums">{{ n(q?.depth) }} chờ</span>
                     </div>
+                    <div class="sub" style="font-size:11px;color:var(--rk-faint);margin-bottom:5px">{{ n(q?.active) }} đang chạy · {{ n(q?.failed) }} lỗi</div>
                     <div :class="queueBarClass(q?.depth)"><i :style="{ width: queueW(q?.depth) }"></i></div>
                   </div>
                 </template>
@@ -292,32 +247,25 @@ function disconnectDot(reason?: string): string {
               </div>
             </div>
 
-            <!-- (c) Automation error rate -->
+            <!-- (c) Tác vụ gặp lỗi (lần chạy gần nhất) -->
             <div class="card" style="box-shadow:none">
               <div class="card-h" style="padding:11px 14px">
-                <div class="t" style="font-size:13px"><v-icon icon="mdi-robot-outline" size="16" /> Tỉ lệ lỗi automation 24h</div>
+                <div class="t" style="font-size:13px"><v-icon icon="mdi-alert-octagon-outline" size="16" /> Tác vụ gặp lỗi</div>
+                <div class="meta">lần chạy gần nhất</div>
               </div>
-              <div class="card-b" style="padding:14px">
-                <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:14px">
-                  <div style="font-size:38px;font-weight:800;color:#b42318;line-height:1;font-variant-numeric:tabular-nums">
-                    {{ pct(health.errorRate24h) }}<span style="font-size:18px;color:var(--rk-muted)">%</span>
-                  </div>
-                </div>
-                <template v-if="errorBreakdown.length">
+              <div class="card-b" style="padding:6px 14px 12px">
+                <template v-if="failedJobs.length">
                   <div
-                    v-for="(e, i) in errorBreakdown"
-                    :key="i"
-                    style="padding:9px 0"
-                    :style="i < errorBreakdown.length - 1 ? 'border-bottom:1px solid var(--rk-hairline)' : ''"
+                    v-for="(f, i) in failedJobs"
+                    :key="f?.key ?? i"
+                    style="padding:8px 0"
+                    :style="i < failedJobs.length - 1 ? 'border-bottom:1px solid var(--rk-hairline)' : ''"
                   >
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-                      <span style="font-size:12px;color:var(--rk-body)">{{ e?.category || '—' }}</span>
-                      <span class="b" style="font-size:12px;color:var(--rk-ink)">{{ pct(e?.pct) }}%</span>
-                    </div>
-                    <div :class="errBarClass(e?.category)"><i :style="{ width: errW(e?.pct) }"></i></div>
+                    <div class="b" style="font-size:12.5px;color:var(--rk-ink)">{{ f?.name || '—' }}</div>
+                    <div class="sub" style="font-size:11px;color:#b42318;word-break:break-word">{{ f?.error || 'Lỗi không rõ' }}</div>
                   </div>
                 </template>
-                <div v-else class="rk-empty">Không có lỗi automation</div>
+                <div v-else class="rk-empty">Không có tác vụ nào lỗi</div>
               </div>
             </div>
 
@@ -384,7 +332,7 @@ function disconnectDot(reason?: string): string {
                   </div>
                 </td>
                 <td><span class="pill" :class="reasonPill(d?.reason)">{{ d?.reason || '—' }}</span></td>
-                <td class="num">{{ n(d?.downMinutes) }} phút</td>
+                <td class="num">{{ n(d?.downMinutes) }} phút<span v-if="d?.ongoing" class="faint"> (đang rớt)</span></td>
               </tr>
             </tbody>
           </table>

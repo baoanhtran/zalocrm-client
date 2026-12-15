@@ -19,6 +19,7 @@
  * Mutex chống overlap như friend-sync-cron pattern.
  */
 import cron from 'node-cron';
+import { scheduleTracked } from '../../shared/cron-heartbeat.js';
 import { prisma } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
 import { writeTransition, type ZaloStatus } from './status-log-service.js';
@@ -36,7 +37,7 @@ export function startStatusLogCheckpointCron(): void {
     logger.info('[status-log-checkpoint] Already started, skipping');
     return;
   }
-  cronTask = cron.schedule(CRON_SCHEDULE, async () => {
+  cronTask = scheduleTracked('status-log-checkpoint', CRON_SCHEDULE, async () => {
     if (cronRunning) {
       logger.warn('[status-log-checkpoint] Previous cycle still running, skipping this tick');
       return;

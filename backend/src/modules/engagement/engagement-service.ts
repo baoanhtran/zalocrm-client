@@ -26,6 +26,28 @@
  */
 import { prisma, tenantTransaction } from '../../shared/database/prisma-client.js';
 import { logger } from '../../shared/utils/logger.js';
+import { withTenant } from '../../shared/tenant/tenant-context.js';
+import { vnDateOnly } from '../../shared/utils/vn-time.js';
+import { getScoringConfig } from '../scoring/config-cache.js';
+import {
+  DAILY_INTENSITY_CAP,
+  DEFAULT_ENGAGEMENT_CONFIG,
+  type EngagementThresholds,
+  type EngagementWeights,
+} from './engagement-config.js';
+
+// 2026-11-13: trọng số điểm ngày + ngưỡng nhãn đọc từ cấu hình (engagement-config.ts, sửa ở
+// trang "Chấm điểm khách hàng"); số trong các comment bên dưới là giá trị MẶC ĐỊNH. Ngày của
+// contact_engagement_daily.date theo GIỜ VN (trước đây UTC → tin 0h–7h sáng bị tính sang hôm trước).
+
+/** Cửa sổ xếp nhãn: 28 ngày VN gần nhất, tính cả hôm nay. */
+export const ENGAGEMENT_WINDOW_DAYS = 28;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Ngày đầu cửa sổ 28 ngày (dạng cột DATE: 00:00 UTC mang Y-M-D của ngày VN). */
+export function engagementWindowStart(now: Date = new Date()): Date {
+  return new Date(vnDateOnly(now).getTime() - (ENGAGEMENT_WINDOW_DAYS - 1) * DAY_MS);
+}
 
 export type EngagementPattern = 'hot' | 'champion' | 'stable' | 'cooling' | 'cold' | 'noise';
 
@@ -135,36 +157,47 @@ export function messageEngagementInputs(
  *   inbound         5  — tin KH text
  *   outbound        5  — sale chăm KH
  */
-export function computeDailyIntensity(row: {
-  inboundMsgCount: number;
-  outboundMsgCount: number;
-  reactionCount: number;
-  mediaShareCount: number;
-  voiceMsgCount: number;
-  callCount: number;
-  missedCallCount: number;
-  quoteReplyCount: number;
-  customerInitiated: boolean;
-}): number {
+export function computeDailyIntensity(
+  row: {
+    inboundMsgCount: number;
+    outboundMsgCount: number;
+    reactionCount: number;
+    mediaShareCount: number;
+    voiceMsgCount: number;
+    callCount: number;
+    missedCallCount: number;
+    quoteReplyCount: number;
+    customerInitiated: boolean;
+  },
+  w: EngagementWeights = DEFAULT_ENGAGEMENT_CONFIG.weights,
+): number {
   const score =
-    row.callCount * 35 +
-    row.reactionCount * 30 +
-    row.voiceMsgCount * 30 +
-    row.quoteReplyCount * 25 +
-    (row.customerInitiated ? 20 : 0) +
-    row.mediaShareCount * 15 +
-    row.missedCallCount * 5 +
-    row.inboundMsgCount * 5 +
-    row.outboundMsgCount * 5;
-  return Math.min(100, Math.max(0, score));
+    row.callCount * w.call +
+    row.reactionCount * w.reaction +
+    row.voiceMsgCount * w.voiceMsg +
+    row.quoteReplyCount * w.quoteReply +
+    (row.customerInitiated ? w.customerInitiated : 0) +
+    row.mediaShareCount * w.mediaShare +
+    row.missedCallCount * w.missedCall +
+    row.inboundMsgCount * w.inboundMsg +
+    row.outboundMsgCount * w.outboundMsg;
+  return Math.min(DAILY_INTENSITY_CAP, Math.max(0, score));
 }
 
 /**
- * Truncate Date to UTC day (date column requires DATE-only).
+ * Cột DATE đọc từ DB về là 00:00 UTC mang Y-M-D — chuẩn hoá phòng khi được truyền Date có giờ.
  */
 function toUtcDay(d: Date): Date {
   const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
   return day;
+}
+
+async function engagementWeightsFor(orgId: string): Promise<EngagementWeights> {
+  try {
+    return (await getScoringConfig(orgId)).engagement.weights;
+  } catch {
+    return DEFAULT_ENGAGEMENT_CONFIG.weights;
+  }
 }
 
 /**
@@ -179,7 +212,7 @@ function toUtcDay(d: Date): Date {
 export async function incrementDailyAggregate(input: IncrementInput): Promise<void> {
   if (!input.contactId || !input.orgId) return;
 
-  const date = toUtcDay(input.at ?? new Date());
+  const date = vnDateOnly(input.at ?? new Date());
   const inc = {
     inboundMsg: input.inboundMsg ?? 0,
     outboundMsg: input.outboundMsg ?? 0,
@@ -206,6 +239,7 @@ export async function incrementDailyAggregate(input: IncrementInput): Promise<vo
     return; // nothing to record
   }
 
+  const weights = await engagementWeightsFor(input.orgId);
   try {
     await tenantTransaction(async (tx) => {
       const existing = await tx.contactEngagementDaily.findUnique({
@@ -223,7 +257,7 @@ export async function incrementDailyAggregate(input: IncrementInput): Promise<vo
         quoteReplyCount: (existing?.quoteReplyCount ?? 0) + inc.quoteReply,
         customerInitiated: existing?.customerInitiated || setCustomerInitiated,
       };
-      const dailyIntensity = computeDailyIntensity(next);
+      const dailyIntensity = computeDailyIntensity(next, weights);
 
       if (existing) {
         await tx.contactEngagementDaily.update({
@@ -242,6 +276,8 @@ export async function incrementDailyAggregate(input: IncrementInput): Promise<vo
         });
       }
     }, { timeout: 5000 });
+    // Nhãn nóng/nguội cập nhật trong vài phút sau tin (trước đây chỉ 1 lần/ngày lúc 2h30).
+    scheduleEngagementReclassify(input.contactId, input.orgId);
   } catch (err) {
     logger.warn('[engagement] incrementDailyAggregate failed', {
       contactId: input.contactId,
@@ -250,18 +286,37 @@ export async function incrementDailyAggregate(input: IncrementInput): Promise<vo
   }
 }
 
-/**
- * Check if this is the first inbound message of the day for this contact.
- * Used to set customerInitiated=true only on FIRST inbound (not subsequent).
- */
-export async function isFirstInboundToday(contactId: string, at: Date): Promise<boolean> {
-  const date = toUtcDay(at);
-  const existing = await prisma.contactEngagementDaily.findUnique({
-    where: { orgId_contactId_date: { orgId: '__dummy__', contactId, date } },
-    select: { inboundMsgCount: true, outboundMsgCount: true },
-  }).catch(() => null);
-  // First inbound if no prior message today (inbound or outbound)
-  return !existing || (existing.inboundMsgCount === 0 && existing.outboundMsgCount === 0);
+// ── Xếp nhãn lại sau tin nhắn: mỗi khách tối đa 1 lần / 10 phút ──────────────────
+// Tin đầu → xếp ngay; tin dồn trong 10 phút → gom thành một lần chạy cuối khung (setTimeout),
+// nên trạng thái sau cùng luôn được xếp. Một tiến trình app → Map trong bộ nhớ là đủ.
+const RECLASSIFY_THROTTLE_MS = 10 * 60 * 1000;
+const lastReclassifyAt = new Map<string, number>();
+const pendingReclassify = new Map<string, ReturnType<typeof setTimeout>>();
+
+function runReclassify(contactId: string, orgId: string): void {
+  lastReclassifyAt.set(contactId, Date.now());
+  void withTenant(orgId, () => recomputeContactEngagement(contactId)).catch((err) => {
+    logger.warn('[engagement] reclassify failed', { contactId, err: (err as Error).message });
+  });
+}
+
+export function scheduleEngagementReclassify(contactId: string, orgId: string): void {
+  const now = Date.now();
+  if (lastReclassifyAt.size > 20_000) {
+    for (const [id, at] of lastReclassifyAt) if (now - at > RECLASSIFY_THROTTLE_MS) lastReclassifyAt.delete(id);
+  }
+  const wait = (lastReclassifyAt.get(contactId) ?? 0) + RECLASSIFY_THROTTLE_MS - now;
+  if (wait <= 0) {
+    runReclassify(contactId, orgId);
+    return;
+  }
+  if (pendingReclassify.has(contactId)) return;
+  const t = setTimeout(() => {
+    pendingReclassify.delete(contactId);
+    runReclassify(contactId, orgId);
+  }, wait);
+  t.unref?.();
+  pendingReclassify.set(contactId, t);
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -282,10 +337,11 @@ export interface DailyRow {
 export function classifyPattern(
   rows: DailyRow[],
   now: Date = new Date(),
+  th: EngagementThresholds = DEFAULT_ENGAGEMENT_CONFIG.thresholds,
 ): { pattern: EngagementPattern; trend: number; score: number } {
   if (rows.length === 0) return { pattern: 'noise', trend: 0, score: 0 };
 
-  const today = toUtcDay(now);
+  const today = vnDateOnly(now);
   const days = (offset: number) => new Date(today.getTime() - offset * 24 * 60 * 60 * 1000);
 
   // Bucket: week 0 = current (days 0-6 from today back), week 1 = days 7-13
@@ -334,18 +390,23 @@ export function classifyPattern(
     variance = Math.sqrt(varSum / rows.length);
   }
 
-  // Classification logic
+  // Classification logic — thứ tự xét cố định, các ngưỡng sửa được (engagement-config.ts):
+  //   Chưa đủ dữ liệu → Nóng → Lạnh → Đang nguội → Bền → Ổn định.
+  // 2026-11-13 FIX: "Nóng" xét TRƯỚC "Lạnh". Trước đây khách mới nhắn dồn dập cả tuần vẫn bị
+  // xếp "Lạnh" vì TB 28 ngày bị 3 tuần chưa có tin kéo xuống (vd tuần này TB 46/ngày → TB 28 ngày
+  // chỉ 11,5 < 15). Khách đã ở mức "Bền" (TB 28 ngày cao) giữ nhãn Bền như cũ.
+  const risingHot = trend >= th.hotTrendAtLeast && w0Avg >= th.hotWeekAvgAtLeast;
   let pattern: EngagementPattern;
-  if (totalActiveDays < 3 && totalInteractions < 30) {
+  if (totalActiveDays < th.noiseMinActiveDays && totalInteractions < th.noiseMinTotal) {
     pattern = 'noise';
-  } else if (avg28 < 15) {
-    pattern = 'cold';
-  } else if (trend <= -30) {
-    pattern = 'cooling';
-  } else if (avg28 >= 75) {
-    pattern = 'champion';
-  } else if (trend >= 20 && w0Avg >= 40) {
+  } else if (risingHot && avg28 < th.championAvgAtLeast) {
     pattern = 'hot';
+  } else if (avg28 < th.coldAvgBelow) {
+    pattern = 'cold';
+  } else if (trend <= th.coolingTrendAtMost) {
+    pattern = 'cooling';
+  } else if (avg28 >= th.championAvgAtLeast) {
+    pattern = 'champion';
   } else {
     pattern = 'stable';
   }
@@ -362,23 +423,40 @@ export function classifyPattern(
  * Called from daily cron + can be called on-demand.
  */
 export async function recomputeContactEngagement(contactId: string): Promise<void> {
-  const cutoff = new Date(Date.now() - 28 * 24 * 60 * 60 * 1000);
+  const contact = await prisma.contact.findUnique({
+    where: { id: contactId },
+    select: { orgId: true, engagementPattern: true },
+  });
+  if (!contact) return;
   const rows = await prisma.contactEngagementDaily.findMany({
-    where: { contactId, date: { gte: cutoff } },
+    where: { contactId, date: { gte: engagementWindowStart() } },
     select: { date: true, dailyIntensity: true },
   });
 
-  const result = classifyPattern(rows);
-
-  await prisma.contact.update({
-    where: { id: contactId },
-    data: {
-      engagementPattern: result.pattern,
-      engagementTrend: result.trend,
-      engagementScore: result.score,
-      engagementUpdatedAt: new Date(),
-    },
-  });
+  if (rows.length === 0) {
+    // 2026-11-13 FIX: khách có nhãn mà 28 ngày không còn tương tác → "Lạnh". Trước đây cron
+    // chỉ xét khách còn dữ liệu nên nhãn cũ (vd "Nóng") giữ mãi.
+    if (contact.engagementPattern === null || contact.engagementPattern === 'cold') return;
+    await prisma.contact.update({
+      where: { id: contactId },
+      data: { engagementPattern: 'cold', engagementTrend: 0, engagementScore: 0, engagementUpdatedAt: new Date() },
+    });
+  } else {
+    let thresholds = DEFAULT_ENGAGEMENT_CONFIG.thresholds;
+    try {
+      thresholds = (await getScoringConfig(contact.orgId)).engagement.thresholds;
+    } catch { /* dùng mặc định */ }
+    const result = classifyPattern(rows, new Date(), thresholds);
+    await prisma.contact.update({
+      where: { id: contactId },
+      data: {
+        engagementPattern: result.pattern,
+        engagementTrend: result.trend,
+        engagementScore: result.score,
+        engagementUpdatedAt: new Date(),
+      },
+    });
+  }
 
   // Phase 8.C — Recompute Priority Score sau khi engagement đổi (fire-and-forget)
   void (async () => {

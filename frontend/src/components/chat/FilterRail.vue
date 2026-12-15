@@ -243,7 +243,7 @@
       </div>
 
       <!-- Lead score range -->
-      <div class="filter-row filter-row-range" :title="collapsed ? 'Lead score range' : ''">
+      <div class="filter-row filter-row-range" :title="collapsed ? 'Khoảng điểm khách' : ''">
         <span class="icon">⭐</span>
         <template v-if="!collapsed">
           <input type="number" v-model.number="advFilters.scoreMin" placeholder="Min" min="0" max="100" class="rail-score" @change="emitFilters" />

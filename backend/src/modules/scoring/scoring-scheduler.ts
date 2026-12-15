@@ -12,6 +12,7 @@
  */
 
 import { logger } from '../../shared/utils/logger.js';
+import { cronRun } from '../../shared/cron-heartbeat.js';
 import { runDecayAllOrgs } from './decay-cron.js';
 import { runStuckDetectionAllOrgs } from './stuck-detection.js';
 import { runAutoTagsAllOrgs } from './auto-tag.js';
@@ -48,7 +49,7 @@ export function startScoringScheduler(opts?: {
   const decayJitter = Math.floor(Math.random() * 60_000);
   decayTimer = setInterval(
     () => {
-      void runDecayJob();
+      void cronRun('scoring-decay', runDecayJob).catch(() => undefined);
     },
     decayInterval + decayJitter
   );
@@ -58,10 +59,10 @@ export function startScoringScheduler(opts?: {
   if (stuckTimer) clearInterval(stuckTimer);
   const stuckMs = msUntilNextHourMatch(stuckHour);
   setTimeout(() => {
-    void runStuckJob();
+    void cronRun('scoring-stuck', runStuckJob).catch(() => undefined);
     // After first run, schedule every 24h
     stuckTimer = setInterval(() => {
-      void runStuckJob();
+      void cronRun('scoring-stuck', runStuckJob).catch(() => undefined);
     }, DAY_MS);
   }, stuckMs);
   logger.info(
@@ -73,9 +74,9 @@ export function startScoringScheduler(opts?: {
   if (autoTagTimer) clearInterval(autoTagTimer);
   const autoTagMs = msUntilNextHourMatch((stuckHour + 1) % 24);
   setTimeout(() => {
-    void runAutoTagJob();
+    void cronRun('scoring-autotag', runAutoTagJob).catch(() => undefined);
     autoTagTimer = setInterval(() => {
-      void runAutoTagJob();
+      void cronRun('scoring-autotag', runAutoTagJob).catch(() => undefined);
     }, DAY_MS);
   }, autoTagMs);
   logger.info({ firstRunInMs: autoTagMs }, 'Auto-tag scheduler started');
